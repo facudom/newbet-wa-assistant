@@ -1,0 +1,11 @@
+node_modules/
+.dev.vars
+.env
+.env.*
+!.env.example
+.wrangler/
+dist/
+coverage/
+# Sesión de WhatsApp (nunca al repo)
+auth/
+gateway/data/
