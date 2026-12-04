@@ -1,0 +1,308 @@
+// Durable Object WaBridge: punto único de contacto con el gateway de WhatsApp.
+//
+// - Acepta UNA conexión del gateway (WebSocket con hibernación); si llega otra, cierra la anterior.
+// - Deduplica mensajes por ID (el gateway reenvía lo no confirmado).
+// - Recuerda los IDs que envió el asistente para no procesarse a sí mismo.
+// - Guarda los envíos pendientes si el gateway está desconectado y los reintenta.
+// - Pausa general: con la pausa activa no se procesa ni se envía nada (salvo prueba forzada).
+// - El ÚNICO destino posible es PRIVATE_GROUP_JID de la configuración del Worker.
+
+import { DurableObject } from "cloudflare:workers";
+import { HEARTBEAT, HEARTBEAT_ACK, parseGatewayFrame, type GatewayStatus, type InboundMessage, type WorkerFrame } from "../../shared/protocol";
+import { list, type Env } from "./env";
+import { routeMessage, type Route } from "./routing";
+import { audit, chatHash } from "./util";
+
+const SEEN_TTL_MS = 14 * 24 * 3600_000;
+const COMMAND_RETRY_MS = 60_000;
+const COMMAND_EXPIRE_MS = 24 * 3600_000;
+const MAX_ATTEMPTS = 5;
+
+export interface SendRequest {
+  text?: string;
+  image?: { url: string; caption?: string };
+  quotedId?: string;
+  /** Para pruebas: envía aunque el asistente esté en pausa. */
+  force?: boolean;
+}
+
+export interface BridgeStatus {
+  gatewayConnected: boolean;
+  whatsapp: GatewayStatus | "unknown";
+  paused: boolean;
+  privateGroupConfigured: boolean;
+  pendingCommands: number;
+  lastSeenAt?: string;
+  gatewayVersion?: string;
+}
+
+export type InboundHandler = (m: InboundMessage, route: Route) => Promise<void>;
+
+export class WaBridge extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    ctx.blockConcurrencyWhile(async () => {
+      this.sql.exec(`
+        CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sent (wa_id TEXT PRIMARY KEY, cmd_id TEXT NOT NULL, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS commands (
+          cmd_id TEXT PRIMARY KEY, frame TEXT NOT NULL, status TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, last_try INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      `);
+    });
+    // Latido respondido por el runtime sin despertar al DO.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HEARTBEAT, HEARTBEAT_ACK));
+  }
+
+  // ---------------------------------------------------------------- estado
+
+  private getState(key: string): string | undefined {
+    return this.sql.exec<{ value: string }>("SELECT value FROM state WHERE key = ?", key).toArray()[0]?.value;
+  }
+
+  private setState(key: string, value: string): void {
+    this.sql.exec("INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  private gateway(): WebSocket | undefined {
+    return this.ctx.getWebSockets("gateway")[0];
+  }
+
+  isPaused(): boolean {
+    return this.getState("paused") === "1";
+  }
+
+  async setPaused(paused: boolean, actor: string): Promise<void> {
+    this.setState("paused", paused ? "1" : "0");
+    await audit(this.env.DB, actor, paused ? "pause" : "resume");
+  }
+
+  async status(): Promise<BridgeStatus> {
+    const pending = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM commands WHERE status = 'pending'").one().n;
+    return {
+      gatewayConnected: Boolean(this.gateway()),
+      whatsapp: (this.getState("wa_status") as GatewayStatus | undefined) ?? "unknown",
+      paused: this.isPaused(),
+      privateGroupConfigured: Boolean(this.env.PRIVATE_GROUP_JID),
+      pendingCommands: pending,
+      lastSeenAt: this.getState("last_seen_at"),
+      gatewayVersion: this.getState("gateway_version"),
+    };
+  }
+
+  /** Cuentas que pueden dar instrucciones: OWNER_JIDS o, si está vacío, la cuenta vinculada. */
+  private ownerJids(): string[] {
+    const configured = list(this.env.OWNER_JIDS);
+    if (configured.length) return configured;
+    return [this.getState("self_jid"), this.getState("self_lid")].filter((x): x is string => Boolean(x));
+  }
+
+  // ---------------------------------------------------------------- conexión del gateway
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Se esperaba WebSocket", { status: 426 });
+    for (const old of this.ctx.getWebSockets("gateway")) {
+      try {
+        old.close(1012, "reemplazado por una conexión nueva");
+      } catch {
+        /* ya cerrado */
+      }
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(server, ["gateway"]);
+    await audit(this.env.DB, "gateway", "connect");
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    if (typeof raw !== "string") return;
+    const frame = parseGatewayFrame(raw);
+    if (!frame) {
+      await audit(this.env.DB, "gateway", "invalid_frame");
+      return;
+    }
+    this.setState("last_seen_at", new Date().toISOString());
+
+    switch (frame.t) {
+      case "hello":
+      case "status": {
+        const prev = this.getState("wa_status");
+        this.setState("wa_status", frame.status);
+        if (frame.selfJid) this.setState("self_jid", frame.selfJid);
+        if (frame.selfLid) this.setState("self_lid", frame.selfLid);
+        if (frame.t === "hello") this.setState("gateway_version", frame.gatewayVersion);
+        // Solo se auditan los cambios relevantes (no cada reintento connecting/closed).
+        const relevant = frame.status === "open" || frame.status === "qr" || frame.status === "logged_out" || prev === "open";
+        if (relevant && prev !== frame.status) await audit(this.env.DB, "gateway", "status", { status: frame.status });
+        // En una conexión nueva se reenvía todo lo pendiente (pudo perderse con el socket anterior).
+        if (frame.status === "open") await this.flushCommands(frame.t === "hello");
+        return;
+      }
+      case "msg": {
+        try {
+          await this.receive(frame.message);
+        } catch {
+          // Sin ack: el gateway lo reintenta.
+          return;
+        }
+        this.send(ws, { t: "ack", eids: [frame.eid] });
+        return;
+      }
+      case "sent": {
+        this.sql.exec("UPDATE commands SET status = 'sent' WHERE cmd_id = ?", frame.cmdId);
+        this.sql.exec("INSERT OR IGNORE INTO sent (wa_id, cmd_id, at) VALUES (?, ?, ?)", frame.waMessageId, frame.cmdId, Date.now());
+        await audit(this.env.DB, "gateway", "sent", { cmdId: frame.cmdId });
+        return;
+      }
+      case "send_failed": {
+        const row = this.sql.exec<{ attempts: number }>("SELECT attempts FROM commands WHERE cmd_id = ?", frame.cmdId).toArray()[0];
+        const final = !row || row.attempts >= MAX_ATTEMPTS || frame.reason === "destino no autorizado";
+        this.sql.exec("UPDATE commands SET status = ? WHERE cmd_id = ?", final ? "failed" : "pending", frame.cmdId);
+        await audit(this.env.DB, "gateway", "send_failed", { cmdId: frame.cmdId, reason: frame.reason, final });
+        if (!final) await this.ensureAlarm();
+        return;
+      }
+      case "pong":
+        return;
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    try {
+      ws.close(code, "cerrado");
+    } catch {
+      /* ya cerrado */
+    }
+    if (!this.gateway()) await audit(this.env.DB, "gateway", "disconnect", { code });
+  }
+
+  async webSocketError(): Promise<void> {
+    await audit(this.env.DB, "gateway", "socket_error");
+  }
+
+  private send(ws: WebSocket | undefined, frame: WorkerFrame): boolean {
+    if (!ws) return false;
+    try {
+      ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------- entrantes
+
+  /** Devuelve la ruta asignada, o "duplicate" si ya se había recibido. */
+  async receive(m: InboundMessage, handler?: InboundHandler): Promise<Route | "duplicate" | "excluded" | "paused"> {
+    const now = Date.now();
+    const inserted = this.sql.exec("INSERT OR IGNORE INTO seen (id, at) VALUES (?, ?)", m.id, now).rowsWritten;
+    if (!inserted) return "duplicate";
+    if (m.fromMe && this.sql.exec("SELECT 1 FROM sent WHERE wa_id = ?", m.id).toArray().length) return "duplicate";
+
+    try {
+      return await this.classifyAndLog(m, handler, now);
+    } catch (err) {
+      // Si algo falla, se olvida el ID para que el reenvío del gateway lo vuelva a procesar.
+      this.sql.exec("DELETE FROM seen WHERE id = ?", m.id);
+      throw err;
+    }
+  }
+
+  private async classifyAndLog(m: InboundMessage, handler: InboundHandler | undefined, now: number): Promise<Route | "excluded" | "paused"> {
+    let route: Route | "excluded" | "paused" = routeMessage(m, { privateGroupJid: this.env.PRIVATE_GROUP_JID, ownerJids: this.ownerJids() });
+    const hash = await chatHash(this.env.HASH_KEY, m.chatJid);
+    if (route === "candidate") {
+      const excluded = await this.env.DB.prepare("SELECT 1 FROM exclusions WHERE chat_hash = ?").bind(hash).first();
+      if (excluded) route = "excluded";
+    }
+    // La pausa frena todo salvo tus instrucciones (para poder reanudar desde el grupo).
+    if (this.isPaused() && route !== "owner_command") route = "paused";
+
+    await this.env.DB.prepare(
+      "INSERT OR IGNORE INTO inbound_log (message_id, chat_hash, is_group, from_me, kind, route, source, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+      .bind(m.id, hash, m.isGroup ? 1 : 0, m.fromMe ? 1 : 0, m.kind, route, m.source, Math.floor(m.timestamp))
+      .run();
+
+    // Etapa 3: acá se conecta la agrupación por chat (ventana de 90 s) y la clasificación.
+    if (handler && (route === "candidate" || route === "owner_command" || route === "own_context")) await handler(m, route);
+
+    if (Math.random() < 0.01) this.sql.exec("DELETE FROM seen WHERE at < ?", now - SEEN_TTL_MS);
+    return route;
+  }
+
+  // ---------------------------------------------------------------- envíos
+
+  /** Único método de envío. El destino es siempre PRIVATE_GROUP_JID; no se recibe por parámetro. */
+  async sendToPrivateGroup(req: SendRequest, actor = "system"): Promise<{ ok: boolean; cmdId?: string; error?: string }> {
+    const to = this.env.PRIVATE_GROUP_JID;
+    if (!to || !to.endsWith("@g.us")) return { ok: false, error: "PRIVATE_GROUP_JID no está configurado" };
+    if (this.isPaused() && !req.force) return { ok: false, error: "El asistente está en pausa" };
+    if (!req.text && !req.image) return { ok: false, error: "Mensaje vacío" };
+
+    const cmdId = crypto.randomUUID();
+    const frame: WorkerFrame = {
+      t: "send",
+      cmdId,
+      to,
+      ...(req.text ? { text: req.text.slice(0, 20_000) } : {}),
+      ...(req.image ? { image: req.image } : {}),
+      ...(req.quotedId ? { quotedId: req.quotedId } : {}),
+    };
+    this.sql.exec("INSERT INTO commands (cmd_id, frame, status, created_at) VALUES (?, ?, 'pending', ?)", cmdId, JSON.stringify(frame), Date.now());
+    await audit(this.env.DB, actor, "send_queued", { cmdId, image: Boolean(req.image) });
+    await this.flushCommands();
+    await this.ensureAlarm();
+    return { ok: true, cmdId };
+  }
+
+  private async flushCommands(force = false): Promise<void> {
+    const ws = this.gateway();
+    if (!ws || this.getState("wa_status") !== "open") return;
+    const now = Date.now();
+    const rows = this.sql
+      .exec<{ cmd_id: string; frame: string; created_at: number; last_try: number | null }>(
+        "SELECT cmd_id, frame, created_at, last_try FROM commands WHERE status = 'pending' ORDER BY created_at LIMIT 50",
+      )
+      .toArray();
+    for (const r of rows) {
+      if (now - r.created_at > COMMAND_EXPIRE_MS) {
+        this.sql.exec("UPDATE commands SET status = 'expired' WHERE cmd_id = ?", r.cmd_id);
+        continue;
+      }
+      if (!force && r.last_try && now - r.last_try < COMMAND_RETRY_MS) continue;
+      if (this.send(ws, JSON.parse(r.frame) as WorkerFrame)) {
+        this.sql.exec("UPDATE commands SET attempts = attempts + 1, last_try = ? WHERE cmd_id = ?", now, r.cmd_id);
+      }
+    }
+  }
+
+  private async ensureAlarm(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + COMMAND_RETRY_MS);
+  }
+
+  async alarm(): Promise<void> {
+    await this.flushCommands();
+    const pending = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM commands WHERE status = 'pending'").one().n;
+    if (pending) await this.ctx.storage.setAlarm(Date.now() + COMMAND_RETRY_MS);
+    // Limpieza de envíos viejos.
+    this.sql.exec("DELETE FROM commands WHERE status != 'pending' AND created_at < ?", Date.now() - 7 * 24 * 3600_000);
+  }
+
+  /** Para la ruta de administración: comandos recientes (sin contenido). */
+  async recentCommands(limit = 20): Promise<{ cmdId: string; status: string; attempts: number; createdAt: string }[]> {
+    return this.sql
+      .exec<{ cmd_id: string; status: string; attempts: number; created_at: number }>(
+        "SELECT cmd_id, status, attempts, created_at FROM commands ORDER BY created_at DESC LIMIT ?",
+        limit,
+      )
+      .toArray()
+      .map((r) => ({ cmdId: r.cmd_id, status: r.status, attempts: r.attempts, createdAt: new Date(r.created_at).toISOString() }));
+  }
+}

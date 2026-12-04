@@ -1,0 +1,8 @@
+{
+  "name": "newbet-wa-assistant",
+  "private": true,
+  "scripts": {
+    "test": "npm --prefix gateway test && npm --prefix worker test",
+    "typecheck": "npm --prefix gateway run typecheck && npm --prefix worker run typecheck"
+  }
+}

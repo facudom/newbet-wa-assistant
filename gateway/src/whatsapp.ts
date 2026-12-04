@@ -1,0 +1,206 @@
+// Conexión con WhatsApp Web (Baileys): vinculación por QR, reconexión, recepción y envío.
+
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  type WAMessage,
+  type WAMessageKey,
+  type WASocket,
+  type proto,
+} from "@whiskeysockets/baileys";
+import type { Logger } from "pino";
+import qrcode from "qrcode-terminal";
+import { join } from "node:path";
+import type { GatewayStatus, InboundMessage } from "../../shared/protocol.js";
+import { useEncryptedAuthState } from "./auth-state.js";
+import type { GatewayConfig } from "./config.js";
+import { maskJid } from "./logger.js";
+import { normalizeMessage } from "./normalize.js";
+import { checkSend, type SendCommand } from "./send-policy.js";
+
+export interface WhatsAppEvents {
+  onStatus: (status: GatewayStatus, detail?: string) => void;
+  onMessage: (msg: InboundMessage) => Promise<void>;
+  onSent: (cmdId: string, waMessageId: string) => void;
+  onSendFailed: (cmdId: string, reason: string) => void;
+}
+
+export class WhatsApp {
+  private sock?: WASocket;
+  private attempt = 0;
+  private stopped = false;
+  private reconnectTimer?: NodeJS.Timeout;
+  private groupNames = new Map<string, string>();
+  /** Mensajes enviados por el gateway, para reintentos de descifrado del lado del receptor. */
+  private sentCache = new Map<string, proto.IMessage>();
+  status: GatewayStatus = "connecting";
+  selfJid?: string;
+  selfLid?: string;
+
+  constructor(
+    private readonly cfg: GatewayConfig,
+    private readonly logger: Logger,
+    private readonly events: WhatsAppEvents,
+  ) {}
+
+  async start(): Promise<void> {
+    this.stopped = false;
+    await this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.reconnectTimer);
+    this.sock?.end(undefined);
+  }
+
+  private setStatus(status: GatewayStatus, detail?: string) {
+    this.status = status;
+    this.events.onStatus(status, detail);
+  }
+
+  private async connect(): Promise<void> {
+    const { state, saveCreds, hasSession } = await useEncryptedAuthState(join(this.cfg.dataDir, "auth"), this.cfg.sessionKey);
+    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    const baileysLogger = this.logger.child({ mod: "baileys" });
+    baileysLogger.level = this.cfg.baileysLogLevel;
+
+    this.logger.info({ hasSession }, hasSession ? "whatsapp: conectando con la sesión guardada" : "whatsapp: sin sesión, se va a mostrar el QR");
+    this.setStatus("connecting");
+
+    const sock = makeWASocket({
+      auth: state,
+      ...(version ? { version } : {}),
+      logger: baileysLogger as never,
+      browser: Browsers.macOS("Desktop"),
+      // No marcar "en línea": si no, el teléfono deja de mostrar notificaciones.
+      markOnlineOnConnect: false,
+      // No traer el historial completo al vincular: solo mensajes nuevos.
+      syncFullHistory: false,
+      shouldSyncHistoryMessage: () => false,
+      generateHighQualityLinkPreview: false,
+      // Lo que envía este gateway no vuelve como evento entrante (evita bucles y carreras).
+      emitOwnEvents: false,
+      getMessage: async (key: WAMessageKey) => (key.id ? this.sentCache.get(key.id) : undefined),
+    });
+    this.sock = sock;
+
+    sock.ev.on("creds.update", saveCreds);
+
+    sock.ev.on("connection.update", (u) => {
+      if (u.qr) {
+        this.setStatus("qr");
+        this.logger.warn("whatsapp: escaneá este QR desde WhatsApp → Dispositivos vinculados → Vincular un dispositivo");
+        qrcode.generate(u.qr, { small: true });
+      }
+      if (u.connection === "open") {
+        this.attempt = 0;
+        this.selfJid = sock.user?.id;
+        this.selfLid = (sock.user as { lid?: string } | undefined)?.lid;
+        this.logger.info({ self: maskJid(this.selfJid) }, "whatsapp: conectado");
+        this.setStatus("open");
+        void this.loadGroups(sock);
+      }
+      if (u.connection === "close") {
+        const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        if (this.sock !== sock || this.stopped) return;
+        if (code === DisconnectReason.loggedOut) {
+          this.logger.error("whatsapp: la sesión se cerró desde el teléfono. Hay que volver a vincular (borrar /data/auth y escanear el QR).");
+          this.setStatus("logged_out", "loggedOut");
+          return;
+        }
+        const replaced = code === DisconnectReason.connectionReplaced;
+        const immediate = code === DisconnectReason.restartRequired;
+        const base = replaced ? 60_000 : 2_000;
+        const delay = immediate ? 500 : Math.min(120_000, base * 2 ** this.attempt) + Math.floor(Math.random() * 1_500);
+        this.attempt = Math.min(this.attempt + 1, 6);
+        this.logger.warn({ code, delayMs: delay }, "whatsapp: conexión cerrada, reintento");
+        this.setStatus("closed", String(code ?? "unknown"));
+        this.reconnectTimer = setTimeout(() => void this.connect().catch((e) => this.logger.error({ err: String(e) }, "whatsapp: error al reconectar")), delay);
+      }
+    });
+
+    sock.ev.on("groups.update", (updates) => {
+      for (const g of updates) if (g.id && g.subject) this.groupNames.set(g.id, g.subject);
+    });
+    sock.ev.on("groups.upsert", (groups) => {
+      for (const g of groups) if (g.id && g.subject) this.groupNames.set(g.id, g.subject);
+    });
+
+    sock.ev.on("messages.upsert", async ({ messages, type }) => {
+      for (const m of messages) await this.handleIncoming(m, type);
+    });
+  }
+
+  private async handleIncoming(m: WAMessage, type: "notify" | "append"): Promise<void> {
+    // Los mensajes que envió este mismo gateway no se reenvían (evita bucles).
+    if (m.key?.id && m.key.fromMe && this.sentCache.has(m.key.id)) return;
+    const msg = normalizeMessage(m, type, { selfJid: this.selfJid, groupName: (jid) => this.groupNames.get(jid) });
+    if (!msg) return;
+    if (type === "append") {
+      const ageH = (Date.now() / 1000 - msg.timestamp) / 3600;
+      if (ageH > this.cfg.recoveryWindowHours) return;
+    }
+    try {
+      await this.events.onMessage(msg);
+    } catch (err) {
+      this.logger.error({ err: String(err), id: msg.id }, "whatsapp: no se pudo encolar el mensaje");
+    }
+  }
+
+  private async loadGroups(sock: WASocket): Promise<void> {
+    try {
+      const groups = await sock.groupFetchAllParticipating();
+      for (const g of Object.values(groups)) this.groupNames.set(g.id, g.subject);
+      if (this.cfg.listGroups) {
+        // Solo para la configuración inicial (LIST_GROUPS=1): muestra nombre y JID de cada grupo.
+        for (const g of Object.values(groups)) {
+          this.logger.info({ group: g.subject, jid: g.id, participants: g.participants.length }, "grupo");
+        }
+      }
+      if (this.cfg.privateGroupJid && !groups[this.cfg.privateGroupJid]) {
+        this.logger.error("whatsapp: PRIVATE_GROUP_JID no corresponde a ningún grupo de la cuenta");
+      }
+    } catch (err) {
+      this.logger.warn({ err: String(err) }, "whatsapp: no se pudieron leer los grupos");
+    }
+  }
+
+  async send(cmd: SendCommand): Promise<void> {
+    const check = checkSend(cmd, this.cfg.privateGroupJid, this.cfg.mediaHosts);
+    if (!check.ok) {
+      this.logger.error({ cmdId: cmd.cmdId, to: maskJid(cmd.to), reason: check.reason }, "whatsapp: envío rechazado");
+      this.events.onSendFailed(cmd.cmdId, check.reason);
+      return;
+    }
+    const sock = this.sock;
+    if (!sock || this.status !== "open") {
+      this.events.onSendFailed(cmd.cmdId, "WhatsApp no está conectado");
+      return;
+    }
+    try {
+      const to = this.cfg.privateGroupJid; // siempre el de la configuración local, nunca el recibido
+      const quoted = cmd.quotedId ? { quoted: { key: { remoteJid: to, id: cmd.quotedId, fromMe: true }, message: {} } as WAMessage } : {};
+      const content = cmd.image
+        ? { image: { url: cmd.image.url }, ...(cmd.image.caption ?? cmd.text ? { caption: cmd.image.caption ?? cmd.text } : {}) }
+        : { text: cmd.text ?? "" };
+      const sent = await sock.sendMessage(to, content, quoted);
+      const id = sent?.key?.id;
+      if (!id) throw new Error("WhatsApp no devolvió ID");
+      if (sent.message) this.rememberSent(id, sent.message);
+      this.events.onSent(cmd.cmdId, id);
+    } catch (err) {
+      this.logger.error({ cmdId: cmd.cmdId, err: String(err) }, "whatsapp: error al enviar");
+      this.events.onSendFailed(cmd.cmdId, "error al enviar");
+    }
+  }
+
+  private rememberSent(id: string, message: proto.IMessage) {
+    this.sentCache.set(id, message);
+    if (this.sentCache.size > 500) {
+      const first = this.sentCache.keys().next().value;
+      if (first) this.sentCache.delete(first);
+    }
+  }
+}

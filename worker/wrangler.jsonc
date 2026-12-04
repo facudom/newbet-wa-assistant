@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "newbet-wa-assistant",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+
+  // Puente con el gateway de WhatsApp (una sola instancia): socket del gateway con
+  // hibernación, deduplicación, IDs enviados, bandeja de comandos y pausa general.
+  "durable_objects": {
+    "bindings": [{ "name": "WA_BRIDGE", "class_name": "WaBridge" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WaBridge"] }],
+
+  // Datos del asistente: auditoría, registro de entrantes (sin texto), exclusiones.
+  // Sin "database_id": wrangler la crea en el primer deploy.
+  "d1_databases": [{ "binding": "DB", "database_name": "newbet-wa-assistant", "migrations_dir": "migrations" }],
+
+  "vars": {
+    // JID del grupo privado (termina en @g.us). Único destino posible de los envíos.
+    "PRIVATE_GROUP_JID": "",
+    // JID/LID de la cuenta autorizada para dar instrucciones (separados por coma).
+    // Si está vacío se usa la cuenta vinculada que informa el gateway.
+    "OWNER_JIDS": ""
+  }
+  // Secretos (no van acá):
+  //   npx wrangler secret put BRIDGE_SECRET   (igual que en el gateway; openssl rand -hex 32)
+  //   npx wrangler secret put ADMIN_TOKEN     (para /admin/*; openssl rand -hex 32)
+  //   npx wrangler secret put HASH_KEY        (para seudonimizar chats; openssl rand -hex 32)
+}

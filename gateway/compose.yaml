@@ -1,0 +1,28 @@
+# Servicio de WhatsApp en el VPS (convive con el CRM). Uso:
+#   cd /opt/newbet-wa && docker compose up -d
+#   docker compose logs -f wa-gateway     # para ver el QR la primera vez
+services:
+  wa-gateway:
+    image: ghcr.io/facudom/newbet-wa-gateway:latest
+    container_name: newbet-wa-gateway
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - wa-data:/data
+    # Límites para no afectar al CRM (VPS de 4 GB).
+    mem_limit: 256m
+    cpus: 0.25
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  wa-data:

@@ -1,0 +1,31 @@
+# Publica la imagen del gateway en GHCR (amd64 + arm64: el VPS CAX11 es ARM).
+name: Gateway image
+on:
+  push:
+    branches: [main]
+    paths: ["gateway/**", "shared/**", ".github/workflows/gateway-image.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: gateway/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/facudom/newbet-wa-gateway:latest
+            ghcr.io/facudom/newbet-wa-gateway:${{ github.sha }}
