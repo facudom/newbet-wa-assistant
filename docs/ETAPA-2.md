@@ -42,7 +42,7 @@ directorio raíz `worker`. Después, en **Settings → Variables and Secrets** d
 Migraciones de D1 (una vez, y cada vez que haya una nueva):
 `npx wrangler d1 migrations apply DB --remote` (desde `worker/`).
 
-`PRIVATE_GROUP_JID` se completa en `wrangler.jsonc` después del paso 3.
+`PRIVATE_GROUP_JID` se carga como variable en el panel del Worker después del paso 3 (`keep_vars` evita que el deploy la borre). El comando de deploy `npm run deploy` aplica también las migraciones de D1.
 
 ### 2. Gateway (VPS)
 
@@ -64,7 +64,7 @@ Guardá `SESSION_KEY` en un lugar seguro: sin ella, la sesión guardada no se pu
 
 1. Crear el grupo en WhatsApp (por ejemplo "🤖 Asistente New Bet"), agregando a alguien y sacándolo después.
 2. Poner `LIST_GROUPS=1` en `.env`, `docker compose up -d`, y buscar el grupo en los logs: muestra nombre y JID.
-3. Poner ese JID en `PRIVATE_GROUP_JID` del `.env` (y `LIST_GROUPS=0`) y en `wrangler.jsonc` del Worker.
+3. Poner ese JID en `PRIVATE_GROUP_JID` del `.env` (y `LIST_GROUPS=0`) y como variable `PRIVATE_GROUP_JID` en el panel del Worker.
 4. Probar: `curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" https://<worker>/admin/ping` → llega un mensaje al grupo.
 
 ### Administración

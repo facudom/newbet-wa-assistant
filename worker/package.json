@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy && wrangler d1 migrations apply newbet-wa-assistant --remote",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

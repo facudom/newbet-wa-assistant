@@ -16,13 +16,9 @@
   // Sin "database_id": wrangler la crea en el primer deploy.
   "d1_databases": [{ "binding": "DB", "database_name": "newbet-wa-assistant", "migrations_dir": "migrations" }],
 
-  "vars": {
-    // JID del grupo privado (termina en @g.us). Único destino posible de los envíos.
-    "PRIVATE_GROUP_JID": "",
-    // JID/LID de la cuenta autorizada para dar instrucciones (separados por coma).
-    // Si está vacío se usa la cuenta vinculada que informa el gateway.
-    "OWNER_JIDS": ""
-  }
+  // PRIVATE_GROUP_JID (JID del grupo privado, termina en @g.us) y OWNER_JIDS (opcional) se cargan
+  // en el panel: Settings → Variables and Secrets. keep_vars evita que un deploy las borre.
+  "keep_vars": true
   // Secretos (no van acá):
   //   npx wrangler secret put BRIDGE_SECRET   (igual que en el gateway; openssl rand -hex 32)
   //   npx wrangler secret put ADMIN_TOKEN     (para /admin/*; openssl rand -hex 32)

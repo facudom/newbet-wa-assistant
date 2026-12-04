@@ -215,7 +215,7 @@ export class WaBridge extends DurableObject<Env> {
   }
 
   private async classifyAndLog(m: InboundMessage, handler: InboundHandler | undefined, now: number): Promise<Route | "excluded" | "paused"> {
-    let route: Route | "excluded" | "paused" = routeMessage(m, { privateGroupJid: this.env.PRIVATE_GROUP_JID, ownerJids: this.ownerJids() });
+    let route: Route | "excluded" | "paused" = routeMessage(m, { privateGroupJid: this.env.PRIVATE_GROUP_JID ?? "", ownerJids: this.ownerJids() });
     const hash = await chatHash(this.env.HASH_KEY, m.chatJid);
     if (route === "candidate") {
       const excluded = await this.env.DB.prepare("SELECT 1 FROM exclusions WHERE chat_hash = ?").bind(hash).first();
