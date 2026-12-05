@@ -8,7 +8,8 @@
     "start": "node dist/gateway/src/main.js",
     "dev": "node --experimental-strip-types src/main.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "smoke": "node --input-type=module -e \"await import('./dist/gateway/src/bridge.js'); await import('./dist/gateway/src/whatsapp.js'); await import('./dist/gateway/src/outbox.js'); console.log('smoke OK')\""
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.1",

@@ -22,3 +22,7 @@ jobs:
         working-directory: ${{ matrix.pkg }}
       - run: npm test
         working-directory: ${{ matrix.pkg }}
+      - name: Build + smoke (gateway)
+        if: matrix.pkg == 'gateway'
+        run: npm run build && npm run smoke
+        working-directory: gateway
