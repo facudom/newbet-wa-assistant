@@ -42,7 +42,7 @@ directorio raíz `worker`. Después, en **Settings → Variables and Secrets** d
 Migraciones de D1 (una vez, y cada vez que haya una nueva):
 `npx wrangler d1 migrations apply DB --remote` (desde `worker/`).
 
-`PRIVATE_GROUP_JID` se carga como variable en el panel del Worker después del paso 3 (`keep_vars` evita que el deploy la borre). El comando de deploy `npm run deploy` aplica también las migraciones de D1.
+`PRIVATE_GROUP_JID` está en `worker/wrangler.jsonc` (`vars`); si cambia el grupo, se actualiza ahí. El comando de deploy `npm run deploy` aplica también las migraciones de D1.
 
 ### 2. Gateway (VPS)
 
