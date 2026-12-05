@@ -28,6 +28,17 @@ confirmación de pasajeros, requiere tu atención, personal, otro.
 
 Si el chat ya tiene un pedido abierto (últimos 14 días), un seguimiento actualiza ese mismo pedido en lugar de crear otro.
 
+## Lista negra
+
+Cuando un chat parece personal, el asistente pregunta **una sola vez** en el grupo:
+"🙈 Este chat parece personal: *Nombre · teléfono*. ¿Lo agrego a la lista negra?".
+- Respondé citando ese mensaje con **sí** → el chat no se revisa más y se borra lo guardado.
+- **no** → se sigue revisando y no vuelve a preguntar.
+- Si hay una sola pregunta pendiente (últimas 24 h) podés contestar sin citar.
+- **lista negra** en el grupo muestra la lista.
+
+Los grupos de WhatsApp no se revisan nunca, salvo que los incluyas a mano.
+
 ## Privacidad, seguridad y costos
 
 - **Grupos de WhatsApp:** se ignoran salvo que los incluyas (`POST /admin/groups`). Exclusiones de contactos: `POST /admin/exclusions`.
@@ -54,7 +65,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -d '{"jid":"120363...@g.us"
 
 ## Pruebas
 
-`worker`: 20 pruebas (13 nuevas): minimización de datos, filtros previos, agrupación de varios mensajes en una sola
+`worker`: 22 pruebas (15 nuevas, incluida la lista negra): minimización de datos, filtros previos, agrupación de varios mensajes en una sola
 llamada, creación del pedido y aviso, seguimiento sobre el mismo pedido, borrado y silencio de chats personales,
 límite diario, grupos excluidos por defecto, reintento si falla Claude, comandos del grupo, formato del aviso y la
 llamada exacta a la API (modelo, esquema, esfuerzo, caché, sin herramientas, sin teléfonos).

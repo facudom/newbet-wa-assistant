@@ -198,7 +198,13 @@ describe("agrupación y clasificación", () => {
     const jid = "5491155550003@s.whatsapp.net";
     await deliver(gw, msg({ chatJid: jid, senderJid: jid, text: "Ma, el domingo comemos en casa?" }));
     expect((await (await chatOf(jid)).processBatch()).status).toBe("classified");
-    expect(gw.inbox.filter((f) => f.t === "send")).toHaveLength(0);
+    // No hay aviso de pedido: solo la pregunta de la lista negra (se responde que no).
+    const q = await gw.next("send");
+    expect(q.text).toContain("lista negra");
+    expect(q.text).not.toMatch(/NB-\d/);
+    gw.send({ t: "msg", eid: "bl-no", message: msg({ chatJid: "120363000000000001@g.us", isGroup: true, fromMe: true, senderJid: SELF, text: "no", quotedId: `W-${q.cmdId}` }) });
+    await gw.next("ack");
+    await gw.next("send");
 
     await deliver(gw, msg({ chatJid: jid, senderJid: jid, text: "Llevo el postre" }));
     expect((await (await chatOf(jid)).processBatch()).status).toBe("personal_cooldown");
@@ -326,5 +332,50 @@ describe("llamada a Claude", () => {
     expect(body.system[0].cache_control).toEqual({ type: "ephemeral" });
     expect(body.tools).toBeUndefined();
     expect(JSON.stringify(body.messages)).not.toContain("1155551234");
+  });
+});
+
+describe("lista negra sugerida", () => {
+  const GROUP = "120363000000000001@g.us";
+  const owner = (text: string, quotedId?: string) =>
+    msg({ chatJid: GROUP, isGroup: true, fromMe: true, senderJid: SELF, text, ...(quotedId ? { quotedId } : {}) });
+
+  it("pregunta una vez y con un sí citado deja de revisar el chat", async () => {
+    const calls = fakeClassifier(() => classification({ category: "personal", confidence: 0.9, summary: "Charla" }));
+    const gw = await connectGateway();
+    const jid = "5491155550101@s.whatsapp.net";
+    await deliver(gw, msg({ chatJid: jid, senderJid: jid, senderName: "Tía Marta", text: "Nene, venís el domingo?" }));
+    await (await chatOf(jid)).processBatch();
+    const q = await gw.next("send");
+    expect(q.text).toContain("Tía Marta");
+    expect(q.text).toContain("lista negra");
+
+    await deliver(gw, owner("Sí", `W-${q.cmdId}`));
+    expect((await gw.next("send")).text).toContain("quedó en la lista negra");
+
+    const later = msg({ chatJid: jid, senderJid: jid, text: "Che, cotizame un pasaje a Miami" });
+    await deliver(gw, later);
+    const route = await env.DB.prepare("SELECT route FROM inbound_log WHERE message_id = ?").bind(later.id).first<{ route: string }>();
+    expect(route?.route).toBe("excluded");
+    expect(calls).toHaveLength(1);
+
+    await deliver(gw, owner("lista negra"));
+    expect((await gw.next("send")).text).toContain("Tía Marta");
+  });
+
+  it("con un no sigue revisando y no vuelve a preguntar", async () => {
+    fakeClassifier(() => classification({ category: "personal", confidence: 0.9, summary: "Charla" }));
+    const gw = await connectGateway();
+    const jid = "5491155550102@s.whatsapp.net";
+    await deliver(gw, msg({ chatJid: jid, senderJid: jid, senderName: "Pablo", text: "Vamos al fútbol?" }));
+    await (await chatOf(jid)).processBatch();
+    await gw.next("send");
+
+    await deliver(gw, owner("no")); // sin citar: hay una sola pendiente
+    expect((await gw.next("send")).text).toContain("sigo revisando");
+
+    await deliver(gw, msg({ chatJid: jid, senderJid: jid, text: "Y el viaje a Bariloche?" }));
+    expect((await (await chatOf(jid)).processBatch()).status).toBe("classified");
+    await expect(gw.next("send", 300)).rejects.toThrow(); // no pregunta de nuevo
   });
 });

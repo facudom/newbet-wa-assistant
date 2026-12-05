@@ -202,6 +202,7 @@ export class ChatSession extends DurableObject<Env> {
       if (result.category === "personal") {
         this.sql.exec("DELETE FROM msgs");
         this.set("personal_until", String(Date.now() + PERSONAL_COOLDOWN_HOURS * 3600_000));
+        await this.suggestBlacklist(chatHash);
       } else {
         this.sql.exec("DELETE FROM msgs WHERE processed = 0");
       }
@@ -219,6 +220,27 @@ export class ChatSession extends DurableObject<Env> {
       .bind(chatHash, result.category, result.confidence, pending.length, requestId ?? null, usage.input, usage.output)
       .run();
     return { status: "classified", category: result.category, ...(requestId ? { requestId } : {}) };
+  }
+
+  /** Pregunta en el grupo si este chat va a la lista negra (una sola vez por chat). */
+  private async suggestBlacklist(chatHash: string): Promise<void> {
+    const label = [this.get("client_name") ?? "Contacto sin nombre", this.get("phone")].filter(Boolean).join(" · ");
+    const inserted = await this.env.DB.prepare("INSERT OR IGNORE INTO blacklist_suggestions (chat_hash, label) VALUES (?, ?) RETURNING chat_hash")
+      .bind(chatHash, label.slice(0, 120))
+      .first();
+    if (!inserted) return;
+    const sent = await bridgeStub(this.env).sendToPrivateGroup({
+      text: `🙈 Este chat parece personal: *${label}*\n¿Lo agrego a la lista negra para no revisarlo más? Respondé citando este mensaje con *sí* o *no*.`,
+    });
+    if (sent.ok && sent.cmdId) {
+      await this.env.DB.prepare("UPDATE blacklist_suggestions SET cmd_id = ? WHERE chat_hash = ?").bind(sent.cmdId, chatHash).run();
+    }
+  }
+
+  /** Borra todo lo guardado de este chat (al pasar a la lista negra). */
+  async forget(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   /** Suma una llamada al consumo del día; false si se pasó el límite (avisa una vez por día). */

@@ -17,6 +17,8 @@ const SEEN_TTL_MS = 14 * 24 * 3600_000;
 const COMMAND_RETRY_MS = 60_000;
 const COMMAND_EXPIRE_MS = 24 * 3600_000;
 const MAX_ATTEMPTS = 5;
+const YES = new Set(["si", "dale", "agregalo", "agregala", "si agregalo", "si, agregalo"]);
+const NO = new Set(["no", "no agregues", "dejalo"]);
 
 export interface SendRequest {
   text?: string;
@@ -261,8 +263,20 @@ export class WaBridge extends DurableObject<Env> {
    * (alternativas, reservar, descartar...) llegan en la Etapa 7.
    */
   private async ownerCommand(m: InboundMessage): Promise<void> {
-    const cmd = (m.text ?? "").trim().toLowerCase().replace(/[.!¡¿?]/g, "");
-    if (cmd === "pausa" || cmd === "pausar") {
+    const cmd = (m.text ?? "")
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[.!¡¿?]/g, "")
+      .trim();
+    if (YES.has(cmd) || NO.has(cmd)) {
+      await this.answerBlacklist(m, YES.has(cmd));
+    } else if (cmd === "lista negra") {
+      const { results } = await this.env.DB.prepare("SELECT label FROM exclusions ORDER BY created_at DESC LIMIT 50").all<{ label: string }>();
+      const text = results.length ? `🚫 Lista negra (${results.length}):\n${results.map((r) => `• ${r.label}`).join("\n")}` : "🚫 La lista negra está vacía.";
+      await this.sendToPrivateGroup({ text, force: true }, "owner");
+    } else if (cmd === "pausa" || cmd === "pausar") {
       await this.setPaused(true, "owner");
       await this.sendToPrivateGroup({ text: "⏸️ Asistente en pausa. Escribí *reanudar* para volver.", force: true }, "owner");
     } else if (cmd === "reanudar" || cmd === "seguir") {
@@ -280,6 +294,50 @@ export class WaBridge extends DurableObject<Env> {
         `Clasificador: ${this.env.ANTHROPIC_API_KEY ? "configurado" : "sin clave"}`,
       ].join("\n");
       await this.sendToPrivateGroup({ text, force: true }, "owner");
+    }
+  }
+
+  /**
+   * Respuesta a "¿lo agrego a la lista negra?". Vale citando la pregunta o, si hay una sola
+   * pendiente de las últimas 24 h, sin citar.
+   */
+  private async answerBlacklist(m: InboundMessage, yes: boolean): Promise<void> {
+    type Row = { chat_hash: string; label: string };
+    let row: Row | null = null;
+    if (m.quotedId) {
+      const cmd = this.sql.exec<{ cmd_id: string }>("SELECT cmd_id FROM sent WHERE wa_id = ?", m.quotedId).toArray()[0]?.cmd_id;
+      if (cmd) {
+        row = await this.env.DB.prepare("SELECT chat_hash, label FROM blacklist_suggestions WHERE cmd_id = ? AND status = 'pendiente'").bind(cmd).first<Row>();
+      }
+      if (!row) return; // citó otro mensaje: no es para esto
+    } else {
+      const { results } = await this.env.DB.prepare(
+        "SELECT chat_hash, label FROM blacklist_suggestions WHERE status = 'pendiente' AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day') LIMIT 2",
+      ).all<Row>();
+      if (results.length !== 1) {
+        if (results.length > 1) {
+          await this.sendToPrivateGroup({ text: "Hay varias preguntas pendientes: respondé citando la que corresponde.", force: true }, "owner");
+        }
+        return;
+      }
+      row = results[0]!;
+    }
+
+    await this.env.DB.prepare(
+      "UPDATE blacklist_suggestions SET status = ?, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE chat_hash = ?",
+    )
+      .bind(yes ? "aceptada" : "rechazada", row.chat_hash)
+      .run();
+    if (yes) {
+      await this.env.DB.prepare("INSERT INTO exclusions (chat_hash, label) VALUES (?, ?) ON CONFLICT(chat_hash) DO UPDATE SET label = excluded.label")
+        .bind(row.chat_hash, row.label)
+        .run();
+      await chatStub(this.env, row.chat_hash).forget();
+      await audit(this.env.DB, "owner", "exclusion_add", { source: "sugerencia" });
+      await this.sendToPrivateGroup({ text: `🚫 Listo, *${row.label}* quedó en la lista negra.`, force: true }, "owner");
+    } else {
+      await audit(this.env.DB, "owner", "exclusion_rejected");
+      await this.sendToPrivateGroup({ text: `👍 Ok, sigo revisando *${row.label}*.`, force: true }, "owner");
     }
   }
 
