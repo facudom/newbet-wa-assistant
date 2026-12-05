@@ -415,6 +415,28 @@ describe("cotización al grupo", () => {
     await gw.sends(2);
   });
 
+  it("disponibilidad muestra la pantalla de Sabre en el grupo", async () => {
+    const gw = await connectGateway();
+    const sabre = fakeSabre();
+    sabre.call = async (name, args) => {
+      sabre.calls.push({ name, args });
+      return { text: "20DEC SAT BUEMIA\n1AA 900 Y7 B7 EZEMIA 2135 0525+1 77W 0", isError: false };
+    };
+    quoteOverrides.sabre = sabre;
+    quoteOverrides.availability = async () => ({ origen: "bue", destino: "MIA", fecha: "2026-12-20", hora: "", aerolinea: "AA" });
+    gw.send({
+      t: "msg",
+      eid: "e-dispo",
+      message: { id: "Qdispo", chatJid: GROUP, isGroup: true, senderJid: SELF, fromMe: true, timestamp: Math.floor(Date.now() / 1000), kind: "text", text: "disponibilidad Buenos Aires–Miami 20/12 con American", source: "notify" },
+    });
+    const [screen] = await gw.sends(1);
+    expect(sabre.calls).toEqual([{ name: "sabre_disponibilidad", args: { origen: "BUE", destino: "MIA", fecha: "2026-12-20", aerolinea: "AA" } }]);
+    expect(screen!.text).toContain("BUE → MIA");
+    expect(screen!.text).toContain("1AA 900");
+    delete quoteOverrides.sabre;
+    delete quoteOverrides.availability;
+  });
+
   it("el comando cotizar NB-xxxx pone el pedido en cola", async () => {
     const gw = await connectGateway();
     const id = await newRequest();

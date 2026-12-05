@@ -15,7 +15,8 @@ import { requestCode } from "../notify";
 import { McpClient } from "../sabre/mcp-client";
 import { SIMULATED_CHAT } from "../bridge";
 import { audit, chatHash } from "../util";
-import { runQuote, type QuoteInput, type QuoteOption, type QuoteResult } from "./agent";
+import { runQuote, type QuoteInput, type QuoteOption, type QuoteResult, type SabreTools } from "./agent";
+import { availabilityArgs, parseAvailability, type AvailabilityQuery } from "./availability";
 import { formatPrice, salePrice, screenshots, signedMediaUrl, voucherHtml } from "./image";
 
 const MEDIA_TTL_MS = 7 * 24 * 3600_000;
@@ -25,6 +26,8 @@ const PAUSED_RETRY_MS = 15 * 60_000;
 export const quoteOverrides: {
   run?: (input: QuoteInput) => Promise<QuoteResult>;
   image?: (option: QuoteOption) => Promise<Uint8Array>;
+  availability?: (text: string) => Promise<AvailabilityQuery>;
+  sabre?: SabreTools;
 } = {};
 
 export function quotesStub(env: Env): DurableObjectStub<QuoteRunner> {
@@ -250,6 +253,33 @@ export class QuoteRunner extends DurableObject<Env> {
     }
     let k = 0;
     return htmls.map((h) => (typeof h === "string" ? shots[k++]! : h));
+  }
+
+  /** "disponibilidad Buenos Aires–Miami 20/12": muestra la pantalla de Sabre en el grupo (solo consulta). */
+  async availability(text: string): Promise<void> {
+    const bridge = bridgeStub(this.env);
+    try {
+      if (!this.env.ANTHROPIC_API_KEY && !quoteOverrides.availability) throw new Error("falta ANTHROPIC_API_KEY");
+      const q = await (quoteOverrides.availability ?? ((t: string) => parseAvailability(this.env.ANTHROPIC_API_KEY!, t, todayAR())))(text);
+      const args = availabilityArgs(q);
+      if (typeof args === "string") {
+        await bridge.sendToPrivateGroup({ text: `🤔 ${args}. Probá así: _disponibilidad BUE MIA 20/12 AA_` });
+        return;
+      }
+      const sabre = quoteOverrides.sabre ?? this.sabreTools();
+      const r = await sabre.call("sabre_disponibilidad", args);
+      const title = `✈️ Disponibilidad ${args.origen} → ${args.destino} · ${args.fecha}${args.aerolinea ? ` · ${args.aerolinea}` : ""}${args.hora ? ` · ${args.hora}` : ""}`;
+      const screen = r.text.length > 3500 ? `${r.text.slice(0, 3500)}\n…` : r.text;
+      await bridge.sendToPrivateGroup({ text: `${title}\n\`\`\`${screen}\`\`\`` });
+      await audit(this.env.DB, "owner", "availability", { route: `${args.origen}-${args.destino}`, ok: !r.isError });
+    } catch (err) {
+      await bridge.sendToPrivateGroup({ text: `⚠️ No pude buscar la disponibilidad: ${String(err).slice(0, 200)}` });
+    }
+  }
+
+  private sabreTools(): SabreTools {
+    const mcp = new McpClient(this.env.SABRE);
+    return { list: () => mcp.listTools(), call: (n, a) => mcp.callTool(n, a) };
   }
 
   /** Imagen guardada (la pide el gateway con un enlace firmado). */

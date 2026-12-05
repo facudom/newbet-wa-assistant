@@ -277,7 +277,11 @@ export class WaBridge extends DurableObject<Env> {
     const quoteCmd = /^cotiz[aá]r?\s+NB-?0*(\d+)\s*([\s\S]*)$/i.exec((m.text ?? "").trim());
     // "cotizar BUE MIA 20/12 economy con American": pedido escrito directo en el grupo.
     const directQuote = quoteCmd ? null : /^cotiz(?:a|á|ar|ame|ámelo|amelo)?\s+([\s\S]{6,})$/i.exec((m.text ?? "").trim());
-    if (quoteCmd) {
+    const availability = /^dispo(?:nibilidad)?\s+([\s\S]{4,})$/i.exec((m.text ?? "").trim());
+    if (availability) {
+      // No bloquea la conexión con el gateway mientras consulta Sabre.
+      this.ctx.waitUntil(quotesStub(this.env).availability(availability[1]!.trim()));
+    } else if (quoteCmd) {
       const id = Number(quoteCmd[1]);
       const exists = await this.env.DB.prepare("SELECT 1 FROM requests WHERE id = ?").bind(id).first();
       if (!exists) {
