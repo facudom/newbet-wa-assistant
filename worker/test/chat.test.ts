@@ -379,3 +379,19 @@ describe("lista negra sugerida", () => {
     await expect(gw.next("send", 300)).rejects.toThrow(); // no pregunta de nuevo
   });
 });
+
+describe("simular un cliente", () => {
+  it("procesa el texto como un cliente de prueba y avisa el pedido", async () => {
+    const calls = fakeClassifier(() => classification());
+    const gw = await connectGateway();
+    const group = "120363000000000001@g.us";
+    await deliver(gw, msg({ chatJid: group, isGroup: true, fromMe: true, senderJid: SELF, text: "simular Hola, quiero cotizar Madrid para 2" }));
+    expect((await gw.next("send")).text).toContain("cliente de prueba");
+    const r = await (await chatOf("cliente-de-prueba@s.whatsapp.net")).processBatch();
+    expect(r.status).toBe("classified");
+    expect(calls[0]!.lines.at(-1)!.text).toBe("Hola, quiero cotizar Madrid para 2");
+    const card = await gw.next("send");
+    expect(card.text).toContain("🧪 Cliente de prueba");
+    expect(card.text).not.toContain("+cliente");
+  });
+});

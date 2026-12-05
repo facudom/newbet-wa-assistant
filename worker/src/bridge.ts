@@ -17,6 +17,8 @@ const SEEN_TTL_MS = 14 * 24 * 3600_000;
 const COMMAND_RETRY_MS = 60_000;
 const COMMAND_EXPIRE_MS = 24 * 3600_000;
 const MAX_ATTEMPTS = 5;
+/** Chat ficticio para "simular" (no es un número real). */
+export const SIMULATED_CHAT = "cliente-de-prueba@s.whatsapp.net";
 const YES = new Set(["si", "dale", "agregalo", "agregala", "si agregalo", "si, agregalo"]);
 const NO = new Set(["no", "no agregues", "dejalo"]);
 
@@ -270,7 +272,10 @@ export class WaBridge extends DurableObject<Env> {
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[.!¡¿?]/g, "")
       .trim();
-    if (YES.has(cmd) || NO.has(cmd)) {
+    const simulated = /^simular\s+([\s\S]+)$/i.exec((m.text ?? "").trim());
+    if (simulated) {
+      await this.simulateClient(m, simulated[1]!.trim());
+    } else if (YES.has(cmd) || NO.has(cmd)) {
       await this.answerBlacklist(m, YES.has(cmd));
     } else if (cmd === "lista negra") {
       const { results } = await this.env.DB.prepare("SELECT label FROM exclusions ORDER BY created_at DESC LIMIT 50").all<{ label: string }>();
@@ -295,6 +300,30 @@ export class WaBridge extends DurableObject<Env> {
       ].join("\n");
       await this.sendToPrivateGroup({ text, force: true }, "owner");
     }
+  }
+
+  /**
+   * "simular <texto>": procesa el texto como si lo mandara un cliente de prueba (siempre el mismo
+   * chat ficticio, así se pueden probar seguimientos). Pasa por la agrupación y la clasificación reales.
+   */
+  private async simulateClient(m: InboundMessage, text: string): Promise<void> {
+    const fake: InboundMessage = {
+      id: `SIM-${m.id}`,
+      chatJid: SIMULATED_CHAT,
+      isGroup: false,
+      senderJid: SIMULATED_CHAT,
+      senderName: "🧪 Cliente de prueba",
+      fromMe: false,
+      timestamp: m.timestamp,
+      kind: "text",
+      text: text.slice(0, 4000),
+      source: "notify",
+    };
+    const hash = await chatHash(this.env.HASH_KEY, SIMULATED_CHAT);
+    await chatStub(this.env, hash).add({ message: fake, route: "candidate", chatHash: hash });
+    await audit(this.env.DB, "owner", "simulate");
+    const secs = Number(this.env.BATCH_WINDOW_SECONDS ?? 90) || 90;
+    await this.sendToPrivateGroup({ text: `🧪 Recibido como cliente de prueba. Lo analizo en ${secs} s si no mandás más.`, force: true }, "owner");
   }
 
   /**

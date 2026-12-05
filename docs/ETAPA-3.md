@@ -28,6 +28,12 @@ confirmación de pasajeros, requiere tu atención, personal, otro.
 
 Si el chat ya tiene un pedido abierto (últimos 14 días), un seguimiento actualiza ese mismo pedido en lugar de crear otro.
 
+## Probar sin otro teléfono
+
+En el grupo: `simular Hola, quiero cotizar Madrid para 2 del 10 al 25 de marzo`.
+El texto entra como si lo mandara un "🧪 Cliente de prueba" (siempre el mismo chat ficticio, así se pueden
+probar seguimientos con otro `simular ...`) y pasa por la agrupación y la clasificación reales.
+
 ## Lista negra
 
 Cuando un chat parece personal, el asistente pregunta **una sola vez** en el grupo:
