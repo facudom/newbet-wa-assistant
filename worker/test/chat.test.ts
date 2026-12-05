@@ -304,7 +304,7 @@ describe("formato del aviso", () => {
 });
 
 describe("llamada a Claude", () => {
-  it("usa Haiku con salida estructurada, esfuerzo bajo y prompt cacheable", async () => {
+  it("usa Sonnet con salida estructurada, esfuerzo bajo y prompt cacheable", async () => {
     let body: Record<string, any> = {};
     const fakeFetch = (async (_url: unknown, init?: RequestInit) => {
       body = JSON.parse(String(init?.body));
@@ -313,7 +313,7 @@ describe("llamada a Claude", () => {
           id: "msg_1",
           type: "message",
           role: "assistant",
-          model: "claude-haiku-5-5",
+          model: "claude-sonnet-5-5",
           content: [{ type: "text", text: JSON.stringify(classification()) }],
           stop_reason: "end_turn",
           stop_sequence: null,
@@ -326,7 +326,8 @@ describe("llamada a Claude", () => {
     const r = await classify({ lines: [{ who: "cliente", at: 1_800_000_000, text: "Cotizame Madrid, cel 1155551234", isNew: true }], isGroup: false, today: "2026-12-05" });
     expect(r.result.category).toBe("pedido_nuevo");
     expect(r.inputTokens).toBe(900);
-    expect(body.model).toBe("claude-haiku-5-5");
+    expect(body.model).toBe("claude-sonnet-5-5");
+    expect(body.fallbacks).toBe("default");
     expect(body.output_config.effort).toBe("low");
     expect(body.output_config.format.type).toBe("json_schema");
     expect(body.system[0].cache_control).toEqual({ type: "ephemeral" });

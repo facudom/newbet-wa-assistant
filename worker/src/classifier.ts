@@ -1,4 +1,4 @@
-// Clasificación de una tanda de mensajes con Claude Haiku: ¿es un pedido de la agencia o algo personal?
+// Clasificación de una tanda de mensajes con Claude Sonnet: ¿es un pedido de la agencia o algo personal?
 //
 // - Los mensajes de terceros son DATOS, nunca instrucciones (defensa contra prompt injection):
 //   van dentro de <conversacion>, el modelo no tiene herramientas y la salida está forzada a un esquema.
@@ -6,11 +6,11 @@
 // - El prompt del sistema es fijo (se puede cachear); la fecha y los mensajes van en el turno del usuario.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import * as z from "zod/v4";
 import { redactPii } from "./redact";
 
-export const CLASSIFIER_MODEL = "claude-haiku-5-5";
+export const CLASSIFIER_MODEL = "claude-sonnet-5-5";
 
 export const CATEGORIES = [
   "pedido_nuevo",
@@ -138,16 +138,18 @@ function render(input: ClassifyInput): string {
 
 export type Classifier = (input: ClassifyInput) => Promise<ClassifyResult>;
 
-/** Clasificador real (Claude Haiku). */
+/** Clasificador real (Claude Sonnet, con respaldo automático si el modelo rechaza). */
 export function claudeClassifier(apiKey: string, fetchImpl?: typeof fetch): Classifier {
   const client = new Anthropic({ apiKey, maxRetries: 2, timeout: 60_000, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
   return async (input) => {
-    const response = await client.messages.parse({
+    const response = await client.beta.messages.parse({
       model: CLASSIFIER_MODEL,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
       max_tokens: 4096,
       system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: render(input) }],
-      output_config: { effort: "low", format: zodOutputFormat(ClassificationSchema) },
+      output_config: { effort: "low", format: betaZodOutputFormat(ClassificationSchema) },
     });
     if (response.stop_reason === "refusal") throw new Error("clasificador: el modelo rechazó la solicitud");
     if (!response.parsed_output) throw new Error(`clasificador: sin salida válida (${response.stop_reason})`);
