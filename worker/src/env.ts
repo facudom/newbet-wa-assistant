@@ -22,6 +22,10 @@ export interface Env {
   QUOTE_DAILY_LIMIT?: string;
   /** Recargo sobre el precio de Sabre para el precio de venta, en % (0 por defecto). */
   PRICE_MARKUP_PERCENT?: string;
+  /** "1": deja reservada cada alternativa cuando hay nombres completos (sin emitir). */
+  AUTO_BOOK?: string;
+  /** Teléfono de la agencia para el campo de contacto de la reserva (solo números). */
+  AGENCY_PHONE?: string;
   DB: D1Database;
   /** Se carga en el panel de Cloudflare (keep_vars). */
   PRIVATE_GROUP_JID?: string;

@@ -3,10 +3,12 @@ import { env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { AUTH_HEADER, signHandshake, type GatewayFrame, type WorkerFrame } from "../../shared/protocol";
-import { QUOTE_TOOLS, runQuote, type QuoteInput, type QuoteResult, type SabreTools, type VoucherSegment } from "../src/quote/agent";
+import { QUOTE_TOOLS, findLocator, runQuote, type QuoteInput, type QuoteResult, type SabreTools, type VoucherSegment } from "../src/quote/agent";
 import { formatPrice, salePrice, signedMediaUrl, verifyMediaUrl, voucherPayload } from "../src/quote/image";
 import { quoteOverrides, quotesStub } from "../src/quote/runner";
 import { McpClient } from "../src/sabre/mcp-client";
+import { SIMULATED_CHAT } from "../src/bridge";
+import { chatHash } from "../src/util";
 
 const SELF = "5491100000000:7@s.whatsapp.net";
 const GROUP = "120363000000000001@g.us";
@@ -121,7 +123,8 @@ describe("agente de cotización", () => {
 
     expect(r.options).toHaveLength(1);
     expect(r.options[0]).toMatchObject({ label: "AR directo", pricePerAdult: 1450, internalNotes: "tarifa YRT" });
-    expect(r.options[0]!.segments[0]).toMatchObject({ flightNumber: "AR 1132", checkedBaggage: "1 x 23 kg" });
+    expect(r.options[0]!.segments[0]).toMatchObject({ flightNumber: "AR 1132" });
+    expect(r.options[0]!.segments[0]).not.toHaveProperty("checkedBaggage");
     expect(r.clientDraft).toBe("Hola Juan! Te paso la opción.");
     expect(r.inputTokens).toBe(7000);
   });
@@ -131,6 +134,76 @@ describe("agente de cotización", () => {
     const sabre = fakeSabre();
     await expect(runQuote({ client: failing, sabre }, INPUT)).rejects.toThrow();
     expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_ignorar"]);
+  });
+});
+
+describe("reservas", () => {
+  function bookingSabre() {
+    const base = fakeSabre();
+    const call = base.call;
+    base.call = async (name, args) => {
+      if (name === "sabre_crear_reserva") {
+        base.calls.push({ name, args });
+        return { text: "Vista previa…\n\nCódigo de confirmación: C0DE01 (vence en 10 min, sirve una vez).", isError: false };
+      }
+      if (name === "sabre_confirmar") {
+        base.calls.push({ name, args });
+        return { text: "Ejecutado: reserva\nOK 0512 QWERTY", isError: false };
+      }
+      return call(name, args);
+    };
+    return base;
+  }
+  const book = (id: string, pax: { apellido: string; nombre: string; titulo: string }[]) => tool(id, "reservar_opcion", { pasajeros: pax });
+  const reg = (id: string) => tool(id, "registrar_opcion", { etiqueta: "AR", precio_por_adulto: 100, precio_con_valija: 130, moneda: "USD", equipaje_despachado: "sin valija", equipaje_de_mano: "", otros_precios: "", condiciones: "", notas_internas: "" });
+  const withNames: QuoteInput = { ...INPUT, conversation: "cliente: Somos Delfina Mindlin y Juan Pérez", booking: { allowed: true, phone: "541152747500" } };
+
+  it("reserva una por aerolínea, con los nombres de la conversación, y nunca emite", async () => {
+    const { client, bodies } = scriptedClaude([
+      [tool("a1", "sabre_vender", {}), tool("a2", "sabre_itinerario_datos", {})],
+      [reg("a3")],
+      [book("a4", [{ apellido: "Mindlin", nombre: "Delfina", titulo: "MS" }, { apellido: "Perez", nombre: "Juan", titulo: "MR" }])],
+      [tool("a5", "sabre_ignorar", {}), tool("a6", "sabre_vender", {}), tool("a7", "sabre_itinerario_datos", {})],
+      [reg("a8")],
+      [book("a9", [{ apellido: "Mindlin", nombre: "Delfina", titulo: "MS" }])],
+      [tool("b1", "finalizar", { resumen_interno: "", borrador_cliente: "Hola", faltantes: [] })],
+    ]);
+    const sabre = bookingSabre();
+    const r = await runQuote({ client, sabre }, withNames);
+    expect((bodies[0]!.tools as { name: string }[]).map((t) => t.name)).toContain("reservar_opcion");
+    expect(sabre.calls.filter((c) => c.name === "sabre_crear_reserva")).toHaveLength(1);
+    expect(sabre.calls.find((c) => c.name === "sabre_crear_reserva")!.args).toMatchObject({ telefono: "541152747500", tipo_telefono: "A" });
+    expect(sabre.calls.find((c) => c.name === "sabre_confirmar")!.args).toEqual({ codigo: "C0DE01" });
+    expect(r.options[0]!.booking).toEqual({ locator: "QWERTY", passengers: ["MINDLIN/DELFINA", "PEREZ/JUAN"] });
+    expect(r.options[0]!.pricePerAdultWithBag).toBe(130);
+    // La segunda alternativa es de la misma aerolínea: no se reserva.
+    expect(r.options[1]!.booking).toBeUndefined();
+    expect(JSON.stringify(bodies[6]!.messages.at(-1))).toContain("misma aerolínea");
+    expect(sabre.calls.map((c) => c.name)).not.toContain("sabre_emitir");
+  });
+
+  it("no reserva con nombres que no están en la conversación, ni si no está habilitado", async () => {
+    const { client, bodies } = scriptedClaude([
+      [tool("a1", "sabre_itinerario_datos", {})],
+      [reg("a2")],
+      [book("a3", [{ apellido: "Gonzalez", nombre: "Maria", titulo: "MS" }])],
+      [tool("b1", "finalizar", { resumen_interno: "", borrador_cliente: "Hola", faltantes: [] })],
+    ]);
+    const sabre = bookingSabre();
+    const r = await runQuote({ client, sabre }, withNames);
+    expect(JSON.stringify(bodies[3]!.messages.at(-1))).toContain("no aparecen en la conversación");
+    expect(sabre.calls.map((c) => c.name)).not.toContain("sabre_crear_reserva");
+    expect(r.options[0]!.booking).toBeUndefined();
+
+    const off = scriptedClaude([[tool("b1", "finalizar", { resumen_interno: "", borrador_cliente: "", faltantes: [] })]]);
+    await runQuote({ client: off.client, sabre: bookingSabre() }, { ...withNames, booking: { allowed: false, phone: "1" } });
+    expect((off.bodies[0]!.tools as { name: string }[]).map((t) => t.name)).not.toContain("reservar_opcion");
+  });
+
+  it("lee el localizador de la respuesta de Sabre", () => {
+    expect(findLocator("Ejecutado: x\nOK 0512 CUGZKK")).toBe("CUGZKK");
+    expect(findLocator("CUGZKK\n 1.1MINDLIN/DELFINA")).toBe("CUGZKK");
+    expect(findLocator("MINDLIN/DELFINA ECONOMY")).toBeUndefined();
   });
 });
 
@@ -271,6 +344,23 @@ describe("cotización al grupo", () => {
     expect(q?.status).toBe("lista");
     const r = await env.DB.prepare("SELECT status FROM requests WHERE id = ?").bind(id).first<{ status: string }>();
     expect(r?.status).toBe("cotizado");
+  });
+
+  it("nunca habilita reservas para el cliente de prueba de simular", async () => {
+    await connectGateway();
+    const seen: QuoteInput[] = [];
+    quoteOverrides.run = async (i) => {
+      seen.push(i);
+      return { options: [], internalSummary: "", clientDraft: "", missingForQuote: [], steps: 0, inputTokens: 0, outputTokens: 0 };
+    };
+    const real = await newRequest();
+    const fakeHash = await chatHash(env.HASH_KEY, SIMULATED_CHAT);
+    const sim = (await env.DB.prepare("INSERT INTO requests (chat_hash, category, summary) VALUES (?, 'pedido_nuevo', 'x') RETURNING id").bind(fakeHash).first<{ id: number }>())!.id;
+    await quotesStub(env).enqueue(real);
+    await quotesStub(env).processNext();
+    await quotesStub(env).enqueue(sim);
+    await quotesStub(env).processNext();
+    expect(seen.map((i) => i.booking?.allowed)).toEqual([true, false]);
   });
 
   it("si falla la imagen manda el texto igual", async () => {

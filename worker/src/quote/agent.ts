@@ -59,6 +59,8 @@ export interface QuoteOption {
   segments: VoucherSegment[];
   /** Total por adulto con impuestos, como número (USD). */
   pricePerAdult: number;
+  /** En económica: la tarifa más barata con 1 valija despachada (si es distinta). */
+  pricePerAdultWithBag?: number;
   currency: string;
   /** Precio por menor/infante si se cotizó. */
   otherPrices?: string;
@@ -66,6 +68,7 @@ export interface QuoteOption {
   cabinBaggage?: string;
   fareNotes?: string;
   internalNotes?: string;
+  booking?: BookingResult;
 }
 
 export interface QuoteInput {
@@ -80,6 +83,15 @@ export interface QuoteInput {
   /** Instrucción tuya desde el grupo (Etapa 7), si la hay. */
   instruction?: string;
   today: string;
+  /** Si se puede dejar reservada cada alternativa (nunca para el cliente de prueba). */
+  booking?: { allowed: boolean; phone: string };
+}
+
+export interface BookingResult {
+  locator?: string;
+  passengers: string[];
+  /** Respuesta de Sabre si no se pudo leer el localizador. */
+  raw?: string;
 }
 
 export interface QuoteResult {
@@ -107,9 +119,17 @@ Cómo cotizar cada alternativa (en este orden):
 1. sabre_disponibilidad para la ida (y para la vuelta) con la fecha pedida. Si el cliente prefiere directo, aerolínea u horario, priorizalo.
 2. sabre_vender con los vuelos elegidos (ida primero, vuelta después; asientos = adultos + menores, los infantes no ocupan asiento).
 3. sabre_cotizar con equipaje=true para tener la tarifa más barata con y sin valija despachada.
+   En económica cotizá SIEMPRE las dos: sin valija y con 1 valija despachada.
 4. sabre_itinerario_datos (sin localizador) para leer los vuelos vendidos.
-5. registrar_opcion con el precio y el equipaje de la tarifa que recomendás para esa alternativa.
-6. sabre_ignorar.
+5. registrar_opcion: precio_por_adulto = la tarifa más barata (en económica, la sin valija); precio_con_valija = la más
+   barata con 1 valija despachada (si la más barata ya incluye valija, el mismo precio; en business/primera, 0).
+6. Si la herramienta reservar_opcion está disponible y el cliente escribió el nombre y apellido completos de todos los
+   pasajeros, llamala ahora (con los vuelos todavía vendidos) para dejar esa alternativa reservada.
+7. sabre_ignorar.
+
+Reservas: solo con nombres y apellidos tal como los escribió el cliente, nunca inventados ni incompletos. Una sola reserva
+por aerolínea: si dos alternativas son de la misma aerolínea, reservá solo la más cercana al horario pedido (la aerolínea
+cancela reservas duplicadas). Nunca emitís ni cancelás. Si faltan los nombres, no reserves y anotalo en faltantes.
 
 Elegí alternativas distintas entre sí y útiles para decidir: por ejemplo la más conveniente, la más rápida (directa o con
 menos escalas) y otra aerolínea u horario. Si una clase no tiene lugar o algo falla, probá otra opción en vez de insistir.
@@ -124,9 +144,11 @@ Al terminar, llamá a finalizar con:
 - resumen_interno: para Facundo. Qué buscaste, qué descartaste y por qué, clases y tarifas usadas, dudas. Puede tener datos técnicos.
 - borrador_cliente: el mensaje de WhatsApp para el cliente, en español rioplatense, cálido y breve, como lo escribiría un agente de viajes
   argentino. Presentá las opciones numeradas (Opción 1, 2, 3) con aerolínea, si es directo o con escala, horarios de ida y vuelta,
-  equipaje incluido y precio final por persona en USD. Aclarar "tarifa sujeta a disponibilidad al momento de reservar".
+  equipaje incluido y precio final por persona en USD. En económica, mostrá los dos precios de cada opción: sin valija
+  despachada y con valija (si son iguales, aclará que ya incluye valija). Aclarar "tarifa sujeta a disponibilidad al momento de reservar".
   Nada técnico: sin clases de reserva, sin códigos de tarifa, sin comandos, sin comisiones ni costos internos. Sin firmar.
   Las imágenes de cada opción se mandan aparte: podés decir "te paso el detalle de cada opción".
+  Si dejaste alguna opción reservada, podés decir que le guardaste los lugares de esa opción (sin localizador ni plazos técnicos).
 Usá como máximo unas ${MAX_STEPS - 5} llamadas a herramientas en total.`;
 
 const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
@@ -139,12 +161,13 @@ const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
     input_schema: {
       type: "object",
       additionalProperties: false,
-      required: ["etiqueta", "precio_por_adulto", "moneda", "equipaje_despachado", "equipaje_de_mano", "otros_precios", "condiciones", "notas_internas"],
+      required: ["etiqueta", "precio_por_adulto", "precio_con_valija", "moneda", "equipaje_despachado", "equipaje_de_mano", "otros_precios", "condiciones", "notas_internas"],
       properties: {
         etiqueta: { type: "string", description: "Ej. 'American, 1 escala en Miami'" },
-        precio_por_adulto: { type: "number", description: "Total por adulto con impuestos" },
+        precio_por_adulto: { type: "number", description: "Total por adulto con impuestos, tarifa más barata (en económica, sin valija)" },
+        precio_con_valija: { type: "number", description: "Total por adulto con 1 valija despachada; 0 si no aplica" },
         moneda: { type: "string", description: "USD" },
-        equipaje_despachado: { type: "string", description: "Ej. '1 valija de 23 kg' o 'sin valija despachada'" },
+        equipaje_despachado: { type: "string", description: "Equipaje de la tarifa de precio_por_adulto. Ej. 'sin valija despachada' o '1 valija de 23 kg'" },
         equipaje_de_mano: { type: "string", description: "Ej. '1 carry-on de 8 kg' o '' si no se sabe" },
         otros_precios: { type: "string", description: "Menores/infantes si se cotizaron, si no ''" },
         condiciones: { type: "string", description: "Cambios/devolución si se vieron, si no ''" },
@@ -168,6 +191,47 @@ const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
     },
   },
 ];
+
+const BOOK_TOOL: Anthropic.Beta.BetaTool = {
+  name: "reservar_opcion",
+  description:
+    "Deja reservada (sin emitir) la alternativa que acabás de registrar, con los vuelos que siguen vendidos en el área de trabajo. " +
+    "Llamala después de registrar_opcion y antes de sabre_ignorar. Solo con los nombres completos que escribió el cliente. Una por aerolínea.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["pasajeros"],
+    properties: {
+      pasajeros: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["apellido", "nombre", "titulo"],
+          properties: {
+            apellido: { type: "string" },
+            nombre: { type: "string" },
+            titulo: { type: "string", description: "MR, MRS, MS, CHD o ''" },
+          },
+        },
+      },
+    },
+  },
+};
+
+/** Sin acentos ni mayúsculas, para comparar nombres. */
+const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Localizador en la respuesta de Sabre: "OK 0512 ABCDEF" o una línea sola de 6 caracteres (como *A). */
+export function findLocator(text: string): string | undefined {
+  const ok = /\bOK\s+\d+\s+([A-Z0-9]{6})\b/.exec(text);
+  if (ok) return ok[1];
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => /^[A-Z0-9]{6}$/.test(l) && /[A-Z]/.test(l));
+}
 
 function clip(text: string): string {
   return text.length > MAX_TOOL_TEXT ? `${text.slice(0, MAX_TOOL_TEXT)}\n… (recortado)` : text;
@@ -207,6 +271,7 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
   const tools: Anthropic.Beta.BetaToolUnion[] = [
     ...mcpTools.map((t) => ({ name: t.name, description: (t.description ?? "").slice(0, 1500), input_schema: adaptSchema(t) as Anthropic.Beta.BetaTool.InputSchema })),
     ...LOCAL_TOOLS,
+    ...(q.booking?.allowed ? [BOOK_TOOL] : []),
   ];
   // La última herramienta lleva la marca de caché: herramientas + sistema quedan cacheados entre pasos.
   const last = tools[tools.length - 1] as Anthropic.Beta.BetaTool;
@@ -215,6 +280,9 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: renderQuoteInput(q) }];
   const result: QuoteResult = { options: [], internalSummary: "", clientDraft: "", missingForQuote: [], steps: 0, inputTokens: 0, outputTokens: 0 };
   let lastItinerary: VoucherSegment[] | undefined;
+  /** Alternativa recién registrada cuyos vuelos siguen vendidos (se puede reservar). */
+  let bookable: QuoteOption | undefined;
+  const bookedAirlines = new Set<string>();
   let finished = false;
 
   try {
@@ -262,10 +330,15 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
           } else if (result.options.length >= MAX_OPTIONS) {
             out = { text: `Ya hay ${MAX_OPTIONS} alternativas registradas.`, isError: true };
           } else {
-            result.options.push(optionFrom(input, lastItinerary));
+            const option = optionFrom(input, lastItinerary);
+            result.options.push(option);
+            bookable = option;
             lastItinerary = undefined;
-            out = { text: `Alternativa ${result.options.length} registrada. Ahora sabre_ignorar.` };
+            out = { text: `Alternativa ${result.options.length} registrada. ${q.booking?.allowed ? "Si corresponde, reservar_opcion; si no, " : "Ahora "}sabre_ignorar.` };
           }
+        } else if (call.name === "reservar_opcion") {
+          out = await book(deps.sabre, q, input, bookable, bookedAirlines);
+          if (!out.isError) bookable = undefined;
         } else if (call.name === "finalizar") {
           result.internalSummary = String(input.resumen_interno ?? "");
           result.clientDraft = String(input.borrador_cliente ?? "");
@@ -280,7 +353,10 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
           try {
             const r = await deps.sabre.call(call.name, args);
             out = { text: clip(r.text), isError: r.isError };
-            if (call.name === "sabre_vender") lastItinerary = undefined;
+            if (call.name === "sabre_vender" || call.name === "sabre_ignorar") {
+              lastItinerary = undefined;
+              bookable = undefined;
+            }
             if (call.name === "sabre_itinerario_datos" && !r.isError) lastItinerary = parseSegments(r.text);
           } catch (err) {
             out = { text: `Error al consultar Sabre: ${String(err).slice(0, 300)}`, isError: true };
@@ -298,6 +374,47 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
   return result;
 }
 
+async function book(
+  sabre: SabreTools,
+  q: QuoteInput,
+  input: Record<string, unknown>,
+  option: QuoteOption | undefined,
+  bookedAirlines: Set<string>,
+): Promise<{ text: string; isError?: boolean }> {
+  if (!q.booking?.allowed) return { text: "Reservar no está habilitado para este pedido.", isError: true };
+  if (!option) return { text: "No hay una alternativa recién registrada con los vuelos vendidos. Vendé, cotizá, leé el itinerario y registrala primero.", isError: true };
+  const airline = fold(option.segments[0]?.airline ?? "");
+  if (airline && bookedAirlines.has(airline)) {
+    return { text: `Ya hay una reserva con ${option.segments[0]!.airline}: no se reservan dos opciones de la misma aerolínea.`, isError: true };
+  }
+  const pax = (Array.isArray(input.pasajeros) ? input.pasajeros : []) as { apellido?: string; nombre?: string; titulo?: string }[];
+  const clean = pax.map((p) => ({ apellido: String(p.apellido ?? "").trim(), nombre: String(p.nombre ?? "").trim(), titulo: String(p.titulo ?? "").trim() }));
+  if (!clean.length || clean.some((p) => p.apellido.length < 2 || p.nombre.length < 2)) {
+    return { text: "Faltan nombres o apellidos completos: no se reserva.", isError: true };
+  }
+  // Los nombres tienen que estar escritos en la conversación (nunca inventados).
+  const convo = fold(q.conversation);
+  const missing = clean.filter((p) => !convo.includes(fold(p.apellido)) || !convo.includes(fold(p.nombre.split(/\s+/)[0]!)));
+  if (missing.length) {
+    return { text: `Estos nombres no aparecen en la conversación: ${missing.map((p) => `${p.apellido}/${p.nombre}`).join(", ")}. No se reserva.`, isError: true };
+  }
+  const prep = await sabre.call("sabre_crear_reserva", {
+    pasajeros: clean.map((p) => ({ apellido: p.apellido, nombre: p.nombre, ...(p.titulo ? { titulo: p.titulo } : {}) })),
+    telefono: q.booking.phone,
+    tipo_telefono: "A",
+    guardar_cotizacion: true,
+  });
+  const code = /Código de confirmación:\s*(\S+)/.exec(prep.text)?.[1];
+  if (prep.isError || !code) return { text: `No se pudo preparar la reserva: ${clip(prep.text).slice(0, 1500)}`, isError: true };
+  const done = await sabre.call("sabre_confirmar", { codigo: code });
+  if (done.isError) return { text: `Sabre no cerró la reserva: ${clip(done.text).slice(0, 1500)}`, isError: true };
+  let locator = findLocator(done.text);
+  if (!locator) locator = findLocator((await sabre.call("sabre_comando", { comando: "*A" }).catch(() => ({ text: "" }))).text);
+  option.booking = { passengers: clean.map((p) => `${p.apellido}/${p.nombre}`.toUpperCase()), ...(locator ? { locator } : { raw: done.text.slice(0, 300) }) };
+  if (airline) bookedAirlines.add(airline);
+  return { text: `Reserva creada${locator ? `: ${locator}` : ""}. Ahora sabre_ignorar.` };
+}
+
 function parseSegments(text: string): VoucherSegment[] | undefined {
   try {
     const parsed = JSON.parse(text) as { segments?: VoucherSegment[] };
@@ -313,8 +430,10 @@ function optionFrom(input: Record<string, unknown>, segments: VoucherSegment[]):
   const cabin = s("equipaje_de_mano");
   return {
     label: s("etiqueta") || "Alternativa",
-    segments: segments.map((seg) => ({ ...seg, ...(checked ? { checkedBaggage: checked } : {}), ...(cabin ? { cabinBaggage: cabin } : {}) })),
+    // La imagen lleva solo los vuelos: el equipaje y los precios van en el texto.
+    segments,
     pricePerAdult: Number(input.precio_por_adulto) || 0,
+    ...(Number(input.precio_con_valija) > 0 ? { pricePerAdultWithBag: Number(input.precio_con_valija) } : {}),
     currency: s("moneda") || "USD",
     ...(s("otros_precios") ? { otherPrices: s("otros_precios") } : {}),
     checkedBaggage: checked || "sin dato",

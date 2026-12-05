@@ -41,7 +41,10 @@
     "VOUCHERS_URL": "https://vouchers.newbet.com.ar",
     "AUTO_QUOTE": "1",
     "QUOTE_DAILY_LIMIT": "20",
-    "PRICE_MARKUP_PERCENT": "0"
+    "PRICE_MARKUP_PERCENT": "0",
+    // Deja reservada (sin emitir) una alternativa por aerolínea cuando el cliente pasó los nombres completos.
+    "AUTO_BOOK": "1",
+    "AGENCY_PHONE": "541152747500"
   },
   // OWNER_JIDS (opcional) se puede cargar en el panel; keep_vars evita que un deploy lo borre.
   "keep_vars": true

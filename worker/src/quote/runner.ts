@@ -13,9 +13,10 @@ import { todayAR } from "../chat";
 import { bridgeStub, chatStub, type Env } from "../env";
 import { requestCode } from "../notify";
 import { McpClient } from "../sabre/mcp-client";
-import { audit } from "../util";
+import { SIMULATED_CHAT } from "../bridge";
+import { audit, chatHash } from "../util";
 import { runQuote, type QuoteInput, type QuoteOption, type QuoteResult } from "./agent";
-import { formatPrice, salePrice, screenshot, signedMediaUrl, voucherHtml } from "./image";
+import { formatPrice, salePrice, screenshots, signedMediaUrl, voucherHtml } from "./image";
 
 const MEDIA_TTL_MS = 7 * 24 * 3600_000;
 const PAUSED_RETRY_MS = 15 * 60_000;
@@ -131,6 +132,11 @@ export class QuoteRunner extends DurableObject<Env> {
       conversation: convo.text || "(sin mensajes guardados)",
       ...(instruction ? { instruction } : {}),
       today: day,
+      // Reservas reales: solo con AUTO_BOOK y nunca para el cliente de prueba de "simular".
+      booking: {
+        allowed: this.env.AUTO_BOOK === "1" && req.chat_hash !== (await chatHash(this.env.HASH_KEY, SIMULATED_CHAT)),
+        phone: this.env.AGENCY_PHONE ?? "541152747500",
+      },
     };
 
     await bridge.sendToPrivateGroup({ text: `🔎 Cotizando *${code}* en Sabre (solo consulta)…${instruction ? `\n_Instrucción: ${instruction}_` : ""}` });
@@ -159,7 +165,8 @@ export class QuoteRunner extends DurableObject<Env> {
       )
       .run();
     if (result.options.length) {
-      await this.env.DB.prepare("UPDATE requests SET status = 'cotizado', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?").bind(requestId).run();
+      const status = result.options.some((o) => o.booking) ? "reservado" : "cotizado";
+      await this.env.DB.prepare("UPDATE requests SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?").bind(status, requestId).run();
     }
     await audit(this.env.DB, "system", "quote_done", { request: code, options: result.options.length, steps: result.steps, tokens: result.inputTokens + result.outputTokens });
 
@@ -191,18 +198,26 @@ export class QuoteRunner extends DurableObject<Env> {
     r.options.forEach((o, i) => {
       const sale = salePrice(this.env, o.pricePerAdult);
       const net = sale !== o.pricePerAdult ? ` (neto ${formatPrice(o.pricePerAdult, o.currency)})` : "";
-      lines.push(`${i + 1}. ${o.label} · ${formatPrice(sale, o.currency)} por adulto${net} · ${o.checkedBaggage}${o.internalNotes ? `\n   _${o.internalNotes}_` : ""}`);
+      const withBag =
+        o.pricePerAdultWithBag && o.pricePerAdultWithBag !== o.pricePerAdult
+          ? ` · con valija ${formatPrice(salePrice(this.env, o.pricePerAdultWithBag), o.currency)}`
+          : "";
+      lines.push(`${i + 1}. ${o.label} · ${formatPrice(sale, o.currency)} por adulto${net} (${o.checkedBaggage})${withBag}${o.internalNotes ? `\n   _${o.internalNotes}_` : ""}${
+          o.booking ? `\n   🧾 Reservada${o.booking.locator ? ` *${o.booking.locator}*` : ` (revisá en Sabre: ${o.booking.raw ?? ""})`} · ${o.booking.passengers.join(", ")}` : ""
+        }`);
     });
     if (r.internalSummary) lines.push("", r.internalSummary.slice(0, 2500));
     if (r.missingForQuote.length) lines.push("", `❓ Falta: ${r.missingForQuote.join(", ")}`);
     if (r.stoppedEarly) lines.push("", `⚠️ ${r.stoppedEarly}`);
     await link(await bridge.sendToPrivateGroup({ text: lines.join("\n") }));
 
+    const images = await this.renderImages(r.options);
     for (const [i, o] of r.options.entries()) {
       // Sin precio: la imagen y su texto se reenvían tal cual al cliente.
       const caption = `Opción ${i + 1} · ${o.label}`;
+      const png = images[i];
       try {
-        const png = await (quoteOverrides.image ?? ((opt: QuoteOption) => this.renderImage(opt)))(o);
+        if (!png || png instanceof Error) throw png ?? new Error("sin imagen");
         const id = crypto.randomUUID();
         this.sql.exec("INSERT INTO media (id, png, created_at) VALUES (?, ?, ?)", id, png, Date.now());
         await link(await bridge.sendToPrivateGroup({ image: { url: await signedMediaUrl(this.env, id), caption } }));
@@ -218,8 +233,23 @@ export class QuoteRunner extends DurableObject<Env> {
     }
   }
 
-  private async renderImage(o: QuoteOption): Promise<Uint8Array> {
-    return screenshot(this.env.BROWSER, await voucherHtml(this.env, o));
+  /** Una imagen por alternativa, con un solo navegador para toda la cotización. */
+  private async renderImages(options: QuoteOption[]): Promise<(Uint8Array | Error)[]> {
+    if (quoteOverrides.image) {
+      const render = quoteOverrides.image;
+      return Promise.all(options.map((o) => render(o).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))));
+    }
+    const htmls: (string | Error)[] = await Promise.all(options.map((o) => voucherHtml(this.env, o).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))));
+    const ok = htmls.filter((h): h is string => typeof h === "string");
+    let shots: (Uint8Array | Error)[];
+    try {
+      shots = await screenshots(this.env.BROWSER, ok);
+    } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      shots = ok.map(() => e);
+    }
+    let k = 0;
+    return htmls.map((h) => (typeof h === "string" ? shots[k++]! : h));
   }
 
   /** Imagen guardada (la pide el gateway con un enlace firmado). */

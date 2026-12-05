@@ -25,3 +25,13 @@
 - A Claude solo llega la conversación con teléfonos, mails y documentos ocultos.
 - Las imágenes se guardan 7 días en el Durable Object y se bajan con un enlace firmado que vence en 1 hora.
 - El gateway solo baja imágenes del host del worker y solo envía al grupo privado.
+
+## Equipaje y reservas (agregado)
+- En económica cada alternativa se cotiza **sin valija y con 1 valija despachada**; el resumen y el borrador muestran los dos precios.
+- Las imágenes llevan solo los vuelos (sin precio ni equipaje) y se sacan con un solo navegador por cotización (Cloudflare limita cuántos se abren por minuto; si frena, espera y reintenta).
+- **Reservas automáticas** (`AUTO_BOOK` "1"): si el cliente escribió nombre y apellido completos de todos los pasajeros, el asistente deja reservada la alternativa (sin emitir), con el teléfono de la agencia (`AGENCY_PHONE`) y la cotización guardada.
+  - Una sola reserva por aerolínea (la más cercana al horario pedido): la aerolínea cancela duplicadas.
+  - Los apellidos y nombres tienen que aparecer en la conversación; si no, no reserva.
+  - Nunca reserva para el cliente de prueba de `simular`.
+  - El localizador aparece en el resumen interno (🧾) y el pedido queda en estado "reservado".
+  - No emite ni cancela: esas herramientas no existen para el asistente.

@@ -52,19 +52,44 @@ export function photoPage(voucherHtml: string): string {
   return /<head[^>]*>/i.test(voucherHtml) ? voucherHtml.replace(/<head[^>]*>/i, (h) => h + fonts) : fonts + voucherHtml;
 }
 
-export async function screenshot(browserBinding: Fetcher, html: string): Promise<Uint8Array> {
-  const browser = await puppeteer.launch(browserBinding as never);
+/** Abre el navegador; si Cloudflare frena por límite (429), espera y reintenta. */
+async function launch(browserBinding: Fetcher, waits = [15_000, 30_000, 45_000]) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await puppeteer.launch(browserBinding as never);
+    } catch (err) {
+      if (!/429|rate limit/i.test(String(err)) || attempt >= waits.length) throw err;
+      await new Promise((r) => setTimeout(r, waits[attempt]));
+    }
+  }
+}
+
+/**
+ * Saca la foto de varios vouchers con un solo navegador (Cloudflare limita cuántos se abren por minuto).
+ * Devuelve, por cada HTML, la imagen o el error.
+ */
+export async function screenshots(browserBinding: Fetcher, htmls: string[]): Promise<(Uint8Array | Error)[]> {
+  if (!htmls.length) return [];
+  const browser = await launch(browserBinding);
   try {
     const page = await browser.newPage();
-    // Alto mínimo: la foto se recorta al alto real del contenido, como "Copiar → Como imagen".
-    await page.setViewport({ width: EXPORT_WIDTH, height: 100, deviceScaleFactor: SCALE });
-    await page.setContent(photoPage(html), { waitUntil: "load", timeout: 30_000 });
-    // Esperar las fuentes (Arimo) y las imágenes (logo) antes de la foto.
-    await page.evaluate("document.fonts.ready.then(() => Promise.all(Array.from(document.images, (i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))))");
-    const height = Number(await page.evaluate("Math.ceil(document.documentElement.scrollHeight)")) || 100;
-    await page.setViewport({ width: EXPORT_WIDTH, height, deviceScaleFactor: SCALE });
-    const png = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: EXPORT_WIDTH, height } });
-    return png instanceof Uint8Array ? png : new Uint8Array(png as ArrayBuffer);
+    const out: (Uint8Array | Error)[] = [];
+    for (const html of htmls) {
+      try {
+        // Alto mínimo: la foto se recorta al alto real del contenido, como "Copiar → Como imagen".
+        await page.setViewport({ width: EXPORT_WIDTH, height: 100, deviceScaleFactor: SCALE });
+        await page.setContent(photoPage(html), { waitUntil: "load", timeout: 30_000 });
+        // Esperar las fuentes (Arimo) y las imágenes (logo) antes de la foto.
+        await page.evaluate("document.fonts.ready.then(() => Promise.all(Array.from(document.images, (i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))))");
+        const height = Number(await page.evaluate("Math.ceil(document.documentElement.scrollHeight)")) || 100;
+        await page.setViewport({ width: EXPORT_WIDTH, height, deviceScaleFactor: SCALE });
+        const png = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: EXPORT_WIDTH, height } });
+        out.push(png instanceof Uint8Array ? png : new Uint8Array(png as ArrayBuffer));
+      } catch (err) {
+        out.push(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+    return out;
   } finally {
     await browser.close().catch(() => undefined);
   }
