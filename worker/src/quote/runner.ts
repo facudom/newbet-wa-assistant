@@ -199,7 +199,8 @@ export class QuoteRunner extends DurableObject<Env> {
     await link(await bridge.sendToPrivateGroup({ text: lines.join("\n") }));
 
     for (const [i, o] of r.options.entries()) {
-      const caption = `Opción ${i + 1} · ${o.label} · ${formatPrice(salePrice(this.env, o.pricePerAdult), o.currency)} final por persona`;
+      // Sin precio: la imagen y su texto se reenvían tal cual al cliente.
+      const caption = `Opción ${i + 1} · ${o.label}`;
       try {
         const png = await (quoteOverrides.image ?? ((opt: QuoteOption) => this.renderImage(opt)))(o);
         const id = crypto.randomUUID();

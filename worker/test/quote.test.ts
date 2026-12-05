@@ -4,7 +4,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { AUTH_HEADER, signHandshake, type GatewayFrame, type WorkerFrame } from "../../shared/protocol";
 import { QUOTE_TOOLS, runQuote, type QuoteInput, type QuoteResult, type SabreTools, type VoucherSegment } from "../src/quote/agent";
-import { formatPrice, signedMediaUrl, verifyMediaUrl, voucherPayload } from "../src/quote/image";
+import { formatPrice, salePrice, signedMediaUrl, verifyMediaUrl, voucherPayload } from "../src/quote/image";
 import { quoteOverrides, quotesStub } from "../src/quote/runner";
 import { McpClient } from "../src/sabre/mcp-client";
 
@@ -162,11 +162,11 @@ describe("cliente MCP", () => {
 });
 
 describe("imagen y enlaces", () => {
-  it("formatea precios y arma el voucher en modo cotización", () => {
+  it("formatea precios y la imagen lleva solo los vuelos, sin precio", () => {
     expect(formatPrice(1234.4)).toBe("USD 1.234");
-    const p = voucherPayload({ PRICE_MARKUP_PERCENT: "10" }, { label: "x", segments: SEGMENTS, pricePerAdult: 1000, currency: "USD", checkedBaggage: "1 x 23 kg" });
-    expect(p.voucher.pricePerPerson).toBe("USD 1.100 final por persona");
-    expect(p.voucher.passengers).toEqual([]);
+    expect(salePrice({ PRICE_MARKUP_PERCENT: "10" }, 1000)).toBeCloseTo(1100);
+    const p = voucherPayload({ label: "x", segments: SEGMENTS, pricePerAdult: 1000, currency: "USD", checkedBaggage: "1 x 23 kg" });
+    expect(p).toEqual({ voucher: { segments: SEGMENTS, passengers: [] } });
   });
 
   it("el enlace firmado vence y no se puede alterar", async () => {
@@ -255,7 +255,7 @@ describe("cotización al grupo", () => {
     expect(start!.text).toContain("Cotizando");
     expect(summary!.text).toContain("AR directo");
     expect(summary!.text).toContain("YRT");
-    expect(img1!.image!.caption).toBe("Opción 1 · AR directo · USD 1.450 final por persona");
+    expect(img1!.image!.caption).toBe("Opción 1 · AR directo");
     expect(img2!.image!.caption).toContain("Opción 2");
     // Lo que se reenvía al cliente no tiene notas internas.
     expect(img1!.image!.caption).not.toContain("YRT");

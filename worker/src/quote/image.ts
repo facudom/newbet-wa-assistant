@@ -24,14 +24,9 @@ export function salePrice(env: Pick<Env, "PRICE_MARKUP_PERCENT">, net: number): 
   return net * (1 + (Number.isFinite(pct) && pct > 0 ? pct : 0) / 100);
 }
 
-export function voucherPayload(env: Pick<Env, "PRICE_MARKUP_PERCENT">, o: QuoteOption) {
-  return {
-    voucher: {
-      segments: o.segments,
-      passengers: [],
-      pricePerPerson: `${formatPrice(salePrice(env, o.pricePerAdult), o.currency)} final por persona`,
-    },
-  };
+/** Solo los vuelos: sin pasajeros ni precio (el precio va en el borrador). */
+export function voucherPayload(o: QuoteOption) {
+  return { voucher: { segments: o.segments, passengers: [] } };
 }
 
 export async function voucherHtml(env: Env, o: QuoteOption): Promise<string> {
@@ -39,7 +34,7 @@ export async function voucherHtml(env: Env, o: QuoteOption): Promise<string> {
   const res = await fetch(`${env.VOUCHERS_URL ?? DEFAULT_VOUCHERS_URL}/api/air-voucher`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.VOUCHERS_API_SECRET}`, "content-type": "application/json" },
-    body: JSON.stringify(voucherPayload(env, o)),
+    body: JSON.stringify(voucherPayload(o)),
   });
   if (!res.ok) throw new Error(`cotizador: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   const { html } = (await res.json()) as { html: string };
@@ -61,11 +56,14 @@ export async function screenshot(browserBinding: Fetcher, html: string): Promise
   const browser = await puppeteer.launch(browserBinding as never);
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: EXPORT_WIDTH, height: 800, deviceScaleFactor: SCALE });
+    // Alto mínimo: la foto se recorta al alto real del contenido, como "Copiar → Como imagen".
+    await page.setViewport({ width: EXPORT_WIDTH, height: 100, deviceScaleFactor: SCALE });
     await page.setContent(photoPage(html), { waitUntil: "load", timeout: 30_000 });
     // Esperar las fuentes (Arimo) y las imágenes (logo) antes de la foto.
     await page.evaluate("document.fonts.ready.then(() => Promise.all(Array.from(document.images, (i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))))");
-    const png = await page.screenshot({ type: "png", fullPage: true, omitBackground: false });
+    const height = Number(await page.evaluate("Math.ceil(document.documentElement.scrollHeight)")) || 100;
+    await page.setViewport({ width: EXPORT_WIDTH, height, deviceScaleFactor: SCALE });
+    const png = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: EXPORT_WIDTH, height } });
     return png instanceof Uint8Array ? png : new Uint8Array(png as ArrayBuffer);
   } finally {
     await browser.close().catch(() => undefined);
