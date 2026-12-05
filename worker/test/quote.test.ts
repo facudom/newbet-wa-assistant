@@ -385,6 +385,26 @@ describe("cotización al grupo", () => {
     expect(fallback!.text).toContain("no pude generar la imagen");
   });
 
+  it("cotizar con texto libre crea el pedido y lo cotiza", async () => {
+    const gw = await connectGateway();
+    const seen: QuoteInput[] = [];
+    quoteOverrides.run = async (i) => {
+      seen.push(i);
+      return { options: [], internalSummary: "sin vuelos", clientDraft: "", missingForQuote: [], steps: 1, inputTokens: 1, outputTokens: 1 };
+    };
+    gw.send({
+      t: "msg",
+      eid: "e-direct",
+      message: { id: "Qdirect", chatJid: GROUP, isGroup: true, senderJid: SELF, fromMe: true, timestamp: Math.floor(Date.now() / 1000), kind: "text", text: "cotizar un bue mia el 20 de diciembre en economy con american airlines", source: "notify" },
+    });
+    const [created] = await gw.sends(1);
+    expect(created!.text).toMatch(/Pedido \*NB-\d{4}\* creado/);
+    for (let i = 0; i < 100 && !(await quotesStub(env).pending()); i++) await new Promise((r) => setTimeout(r, 20));
+    await quotesStub(env).processNext();
+    expect(seen[0]!.instruction).toContain("bue mia el 20 de diciembre");
+    await gw.sends(2);
+  });
+
   it("el comando cotizar NB-xxxx pone el pedido en cola", async () => {
     const gw = await connectGateway();
     const id = await newRequest();

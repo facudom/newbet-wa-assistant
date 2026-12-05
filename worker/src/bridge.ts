@@ -275,6 +275,8 @@ export class WaBridge extends DurableObject<Env> {
       .trim();
     const simulated = /^simular\s+([\s\S]+)$/i.exec((m.text ?? "").trim());
     const quoteCmd = /^cotiz[aá]r?\s+NB-?0*(\d+)\s*([\s\S]*)$/i.exec((m.text ?? "").trim());
+    // "cotizar BUE MIA 20/12 economy con American": pedido escrito directo en el grupo.
+    const directQuote = quoteCmd ? null : /^cotiz(?:a|á|ar|ame|ámelo|amelo)?\s+([\s\S]{6,})$/i.exec((m.text ?? "").trim());
     if (quoteCmd) {
       const id = Number(quoteCmd[1]);
       const exists = await this.env.DB.prepare("SELECT 1 FROM requests WHERE id = ?").bind(id).first();
@@ -286,6 +288,8 @@ export class WaBridge extends DurableObject<Env> {
       const { position } = await quotesStub(this.env).enqueue(id, instruction);
       await audit(this.env.DB, "owner", "quote_request", { request: id });
       if (position > 1) await this.sendToPrivateGroup({ text: `⏳ En cola (posición ${position}).`, force: true }, "owner");
+    } else if (directQuote) {
+      await this.directQuote(directQuote[1]!.trim());
     } else if (simulated) {
       await this.simulateClient(m, simulated[1]!.trim());
     } else if (YES.has(cmd) || NO.has(cmd)) {
@@ -343,6 +347,21 @@ export class WaBridge extends DurableObject<Env> {
    * Respuesta a "¿lo agrego a la lista negra?". Vale citando la pregunta o, si hay una sola
    * pendiente de las últimas 24 h, sin citar.
    */
+  /** Pedido escrito por vos en el grupo: se crea el pedido y se cotiza con tu texto como instrucción. */
+  private async directQuote(text: string): Promise<void> {
+    const body = text.slice(0, 500);
+    const row = await this.env.DB.prepare(
+      "INSERT INTO requests (chat_hash, category, client_name, summary, data) VALUES ('pedido-directo', 'pedido_nuevo', 'Pedido directo', ?, '{}') RETURNING id",
+    )
+      .bind(body.slice(0, 300))
+      .first<{ id: number }>();
+    const id = row!.id;
+    await audit(this.env.DB, "owner", "quote_direct", { request: id });
+    await this.sendToPrivateGroup({ text: `📝 Pedido *NB-${String(id).padStart(4, "0")}* creado.`, force: true }, "owner");
+    const { position } = await quotesStub(this.env).enqueue(id, `Pedido de Facundo (no hay chat con cliente): ${body}`);
+    if (position > 1) await this.sendToPrivateGroup({ text: `⏳ En cola (posición ${position}).`, force: true }, "owner");
+  }
+
   private async answerBlacklist(m: InboundMessage, yes: boolean): Promise<void> {
     type Row = { chat_hash: string; label: string };
     let row: Row | null = null;

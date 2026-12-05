@@ -11,6 +11,7 @@
 
 ## Comandos en el grupo
 - `cotizar NB-0001` vuelve a cotizar un pedido.
+- `cotizar BUE MIA 20/12 economy con American` (texto libre) crea un pedido nuevo y lo cotiza.
 - `cotizar NB-0001 solo vuelos directos, sin LATAM` cotiza con una instrucción.
 - `pausa` también frena la cola de cotizaciones.
 
