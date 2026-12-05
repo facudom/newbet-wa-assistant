@@ -393,7 +393,8 @@ async function book(
     return { text: "Faltan nombres o apellidos completos: no se reserva.", isError: true };
   }
   // Los nombres tienen que estar escritos en la conversación (nunca inventados).
-  const convo = fold(q.conversation);
+  // Valen la conversación del cliente y tu instrucción desde el grupo.
+  const convo = fold(`${q.conversation}\n${q.instruction ?? ""}`);
   const missing = clean.filter((p) => !convo.includes(fold(p.apellido)) || !convo.includes(fold(p.nombre.split(/\s+/)[0]!)));
   if (missing.length) {
     return { text: `Estos nombres no aparecen en la conversación: ${missing.map((p) => `${p.apellido}/${p.nombre}`).join(", ")}. No se reserva.`, isError: true };

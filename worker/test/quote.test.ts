@@ -195,6 +195,16 @@ describe("reservas", () => {
     expect(sabre.calls.map((c) => c.name)).not.toContain("sabre_crear_reserva");
     expect(r.options[0]!.booking).toBeUndefined();
 
+    // Los nombres también valen si vienen en tu instrucción desde el grupo.
+    const viaInstruction = scriptedClaude([
+      [tool("a1", "sabre_itinerario_datos", {})],
+      [reg("a2")],
+      [book("a3", [{ apellido: "Gonzalez", nombre: "Maria", titulo: "MS" }])],
+      [tool("b1", "finalizar", { resumen_interno: "", borrador_cliente: "", faltantes: [] })],
+    ]);
+    const r2 = await runQuote({ client: viaInstruction.client, sabre: bookingSabre() }, { ...withNames, instruction: "BUE MIA 20/12, pasajera María González" });
+    expect(r2.options[0]!.booking?.locator).toBe("QWERTY");
+
     const off = scriptedClaude([[tool("b1", "finalizar", { resumen_interno: "", borrador_cliente: "", faltantes: [] })]]);
     await runQuote({ client: off.client, sabre: bookingSabre() }, { ...withNames, booking: { allowed: false, phone: "1" } });
     expect((off.bodies[0]!.tools as { name: string }[]).map((t) => t.name)).not.toContain("reservar_opcion");
