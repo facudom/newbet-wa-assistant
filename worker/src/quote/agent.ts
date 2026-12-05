@@ -114,7 +114,10 @@ Cómo cotizar cada alternativa (en este orden):
 Elegí alternativas distintas entre sí y útiles para decidir: por ejemplo la más conveniente, la más rápida (directa o con
 menos escalas) y otra aerolínea u horario. Si una clase no tiene lugar o algo falla, probá otra opción en vez de insistir.
 Si faltan datos imprescindibles (destino o fecha de ida), no busques: llamá a finalizar con el borrador pidiendo esos datos.
-Si el pedido no dice desde dónde sale, es Buenos Aires (BUE). Si no dice clase, económica. Precios en USD.
+Sentido del viaje: los "Datos detectados" los armó otro modelo y pueden estar mal. Antes de buscar, confirmá con la
+conversación desde dónde sale el pasajero y adónde va (ojo con "vuelvo de", "regreso a Buenos Aires", "estoy en"); si no
+coinciden, manda la conversación y aclaralo en el resumen interno. Solo si no hay ninguna pista de origen, es Buenos Aires (BUE).
+Si hay una instrucción de Facundo, tiene prioridad sobre todo lo demás (datos detectados y conversación). Si no dice clase, económica. Precios en USD.
 Para menores o infantes podés cotizar con sabre_comando (WP con tipos de pasajero); si no, aclaralo en el resumen interno.
 
 Al terminar, llamá a finalizar con:
@@ -183,7 +186,7 @@ export function renderQuoteInput(q: QuoteInput): string {
     `Resumen del clasificador: ${q.summary}`,
     `Datos detectados: ${JSON.stringify(q.trip)}`,
     q.missingInfo.length ? `Faltantes detectados: ${q.missingInfo.join(", ")}` : "",
-    q.instruction ? `Instrucción de Facundo para esta cotización: ${q.instruction}` : "",
+    q.instruction ? `Instrucción de Facundo para esta cotización (tiene prioridad): ${q.instruction}` : "",
     "<conversacion>",
     q.conversation,
     "</conversacion>",

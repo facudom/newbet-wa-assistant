@@ -109,7 +109,12 @@ Criterios:
 - Las fechas relativas ("el 15 de marzo", "en julio") se resuelven con la fecha de hoy indicada; siempre a futuro.
 - Ciudades argentinas y destinos comunes a IATA de ciudad: Buenos Aires = BUE, Córdoba = COR, Mendoza = MDZ,
   Bariloche = BRC, Miami = MIA, Madrid = MAD, Nueva York = NYC, Río de Janeiro = RIO, Punta Cana = PUJ, Cancún = CUN.
-  Si el cliente no dice desde dónde sale, asumí BUE y no lo pongas como faltante.
+  Punta del Este = PDP, Montevideo = MVD, Salta = SLA, Ushuaia = USH, Iguazú = IGR.
+- Sentido del viaje: origin es donde el pasajero SALE y destinations adonde VA. Leé con cuidado "de X a Y", "desde X",
+  "salgo de X", "vuelvo de X", "regreso a Buenos Aires", "estoy en X": Buenos Aires puede ser el destino (por ejemplo,
+  alguien que está en Punta del Este y quiere volver: origin PDP, destinations [BUE]).
+  Solo si el cliente no dice nada de dónde sale (ni se deduce), asumí BUE y no lo pongas como faltante.
+  Si el sentido es ambiguo, ponelo en missing_info ("confirmar origen y destino").
 - summary: qué pide, en una línea, como lo anotaría el agente (por ejemplo "Cotizar BUE-MAD 10/03-25/03, 2 ADT, económica, directo si hay").
 - confidence: qué tan seguro estás de la categoría.`;
 
