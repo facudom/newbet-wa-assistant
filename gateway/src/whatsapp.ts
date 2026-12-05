@@ -73,7 +73,8 @@ export class WhatsApp {
       auth: state,
       ...(version ? { version } : {}),
       logger: baileysLogger as never,
-      browser: Browsers.macOS("Chrome"),
+      // El código de vinculación necesita un navegador reconocido; con QR se mantiene el de siempre.
+      browser: this.cfg.pairingPhone ? Browsers.macOS("Chrome") : Browsers.macOS("Desktop"),
       // No marcar "en línea": si no, el teléfono deja de mostrar notificaciones.
       markOnlineOnConnect: false,
       // No traer el historial completo al vincular: solo mensajes nuevos.
