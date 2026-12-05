@@ -16,5 +16,9 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.11.0",
+    "zod": "4.6.7"
   }
 }

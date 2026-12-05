@@ -7,6 +7,9 @@
 //        POST /admin/pause | /admin/resume
 //        POST /admin/ping          {"text"?: string}  → mensaje de prueba al grupo privado
 //        POST /admin/exclusions    {"jid": string, "label": string}
+//        POST /admin/groups        {"jid": string, "label": string}   → incluir un grupo en el análisis
+//        DELETE /admin/groups      {"jid": string}
+//        GET  /admin/requests?limit=20
 //        GET  /admin/audit?limit=50
 
 import { AUTH_HEADER, verifyHandshake } from "../../shared/protocol";
@@ -14,6 +17,7 @@ import { bridgeStub, type Env } from "./env";
 import { audit, chatHash, json, safeEqual } from "./util";
 
 export { WaBridge } from "./bridge";
+export { ChatSession } from "./chat";
 
 async function isAdmin(request: Request, env: Env): Promise<boolean> {
   const h = request.headers.get("authorization") ?? "";
@@ -51,6 +55,29 @@ async function admin(request: Request, env: Env, path: string): Promise<Response
     await env.DB.prepare("INSERT INTO exclusions (chat_hash, label) VALUES (?, ?) ON CONFLICT(chat_hash) DO UPDATE SET label = excluded.label").bind(hash, label).run();
     await audit(env.DB, "admin", "exclusion_add", { label });
     return json({ ok: true, label });
+  }
+  if (path === "/admin/groups" && (method === "POST" || method === "DELETE")) {
+    const body = (await request.json().catch(() => ({}))) as { jid?: unknown; label?: unknown };
+    if (typeof body.jid !== "string" || !/^[0-9A-Za-z.:_-]+@g\.us$/.test(body.jid)) return json({ error: "jid de grupo inválido" }, 400);
+    const hash = await chatHash(env.HASH_KEY, body.jid);
+    if (method === "DELETE") {
+      await env.DB.prepare("DELETE FROM included_groups WHERE chat_hash = ?").bind(hash).run();
+      await audit(env.DB, "admin", "group_remove");
+      return json({ ok: true });
+    }
+    const label = typeof body.label === "string" ? body.label.slice(0, 100) : "sin etiqueta";
+    await env.DB.prepare("INSERT INTO included_groups (chat_hash, label) VALUES (?, ?) ON CONFLICT(chat_hash) DO UPDATE SET label = excluded.label").bind(hash, label).run();
+    await audit(env.DB, "admin", "group_add", { label });
+    return json({ ok: true, label });
+  }
+  if (method === "GET" && path === "/admin/requests") {
+    const limit = Math.min(100, Math.max(1, Number(new URL(request.url).searchParams.get("limit") ?? 20) || 20));
+    const { results } = await env.DB.prepare(
+      "SELECT id, category, status, client_name, summary, needs_human, created_at, updated_at FROM requests ORDER BY id DESC LIMIT ?",
+    )
+      .bind(limit)
+      .all();
+    return json(results);
   }
   if (method === "GET" && path === "/admin/audit") {
     const limit = Math.min(200, Math.max(1, Number(new URL(request.url).searchParams.get("limit") ?? 50) || 50));

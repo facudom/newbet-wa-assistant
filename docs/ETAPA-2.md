@@ -23,8 +23,7 @@ Decisiones de comportamiento:
   eco propio ignorado, instrucciones del dueño, envíos guardados sin conexión, pausa, exclusiones, tramas inválidas).
 - Punta a punta local: imagen Docker real del gateway ↔ `wrangler dev`: conexión autenticada, latido > 60 s,
   reconexión automática tras reiniciar el Worker, envío pendiente conservado y sin salir mientras WhatsApp no está conectado.
-- **Pendiente:** prueba con WhatsApp real (vincular por QR). Este entorno de desarrollo no puede abrir el WebSocket
-  hacia WhatsApp; se hace en el VPS con los pasos de abajo.
+- **Probado con WhatsApp real** (5/12/2026): vinculación por QR, JID del grupo, mensaje de prueba recibido en "Pedidos NB".
 
 ## Puesta en marcha
 

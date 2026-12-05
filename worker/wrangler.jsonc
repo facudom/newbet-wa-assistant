@@ -8,20 +8,32 @@
   // Puente con el gateway de WhatsApp (una sola instancia): socket del gateway con
   // hibernación, deduplicación, IDs enviados, bandeja de comandos y pausa general.
   "durable_objects": {
-    "bindings": [{ "name": "WA_BRIDGE", "class_name": "WaBridge" }]
+    "bindings": [
+      { "name": "WA_BRIDGE", "class_name": "WaBridge" },
+      // Uno por chat: agrupa mensajes (ventana de 90 s) y los clasifica.
+      { "name": "CHAT", "class_name": "ChatSession" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WaBridge"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["WaBridge"] },
+    { "tag": "v2", "new_sqlite_classes": ["ChatSession"] }
+  ],
 
   // Datos del asistente: auditoría, registro de entrantes (sin texto), exclusiones.
   // Sin "database_id": wrangler la crea en el primer deploy.
   "d1_databases": [{ "binding": "DB", "database_name": "newbet-wa-assistant", "migrations_dir": "migrations" }],
 
   // Único destino de los envíos: el grupo privado "Pedidos NB". No es secreto.
-  "vars": { "PRIVATE_GROUP_JID": "120363412563977408@g.us" },
+  "vars": {
+    "PRIVATE_GROUP_JID": "120363412563977408@g.us",
+    "BATCH_WINDOW_SECONDS": "90",
+    "CLASSIFIER_DAILY_LIMIT": "300"
+  },
   // OWNER_JIDS (opcional) se puede cargar en el panel; keep_vars evita que un deploy lo borre.
   "keep_vars": true
   // Secretos (no van acá):
   //   npx wrangler secret put BRIDGE_SECRET   (igual que en el gateway; openssl rand -hex 32)
   //   npx wrangler secret put ADMIN_TOKEN     (para /admin/*; openssl rand -hex 32)
   //   npx wrangler secret put HASH_KEY        (para seudonimizar chats; openssl rand -hex 32)
+  //   npx wrangler secret put ANTHROPIC_API_KEY (clasificador; sin ella no se clasifica nada)
 }

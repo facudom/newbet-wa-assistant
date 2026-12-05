@@ -9,7 +9,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { HEARTBEAT, HEARTBEAT_ACK, parseGatewayFrame, type GatewayStatus, type InboundMessage, type WorkerFrame } from "../../shared/protocol";
-import { list, type Env } from "./env";
+import { canonicalChatJid, chatStub, list, type Env } from "./env";
 import { routeMessage, type Route } from "./routing";
 import { audit, chatHash } from "./util";
 
@@ -36,7 +36,7 @@ export interface BridgeStatus {
   gatewayVersion?: string;
 }
 
-export type InboundHandler = (m: InboundMessage, route: Route) => Promise<void>;
+export type InboundHandler = (m: InboundMessage, route: Route, chatHash: string) => Promise<void>;
 
 export class WaBridge extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -146,7 +146,7 @@ export class WaBridge extends DurableObject<Env> {
       }
       case "msg": {
         try {
-          await this.receive(frame.message);
+          await this.receive(frame.message, (m, route, hash) => this.dispatch(m, route, hash));
         } catch {
           // Sin ack: el gateway lo reintenta.
           return;
@@ -199,7 +199,7 @@ export class WaBridge extends DurableObject<Env> {
   // ---------------------------------------------------------------- entrantes
 
   /** Devuelve la ruta asignada, o "duplicate" si ya se había recibido. */
-  async receive(m: InboundMessage, handler?: InboundHandler): Promise<Route | "duplicate" | "excluded" | "paused"> {
+  async receive(m: InboundMessage, handler?: InboundHandler): Promise<Route | "duplicate" | "excluded" | "paused" | "group_skipped"> {
     const now = Date.now();
     const inserted = this.sql.exec("INSERT OR IGNORE INTO seen (id, at) VALUES (?, ?)", m.id, now).rowsWritten;
     if (!inserted) return "duplicate";
@@ -214,12 +214,23 @@ export class WaBridge extends DurableObject<Env> {
     }
   }
 
-  private async classifyAndLog(m: InboundMessage, handler: InboundHandler | undefined, now: number): Promise<Route | "excluded" | "paused"> {
-    let route: Route | "excluded" | "paused" = routeMessage(m, { privateGroupJid: this.env.PRIVATE_GROUP_JID ?? "", ownerJids: this.ownerJids() });
-    const hash = await chatHash(this.env.HASH_KEY, m.chatJid);
-    if (route === "candidate") {
+  private async classifyAndLog(
+    m: InboundMessage,
+    handler: InboundHandler | undefined,
+    now: number,
+  ): Promise<Route | "excluded" | "paused" | "group_skipped"> {
+    let route: Route | "excluded" | "paused" | "group_skipped" = routeMessage(m, {
+      privateGroupJid: this.env.PRIVATE_GROUP_JID ?? "",
+      ownerJids: this.ownerJids(),
+    });
+    const hash = await chatHash(this.env.HASH_KEY, canonicalChatJid(m));
+    if (route === "candidate" || route === "own_context") {
       const excluded = await this.env.DB.prepare("SELECT 1 FROM exclusions WHERE chat_hash = ?").bind(hash).first();
       if (excluded) route = "excluded";
+      // Los grupos se ignoran salvo que los incluyas (/admin/groups).
+      else if (m.isGroup && !(await this.env.DB.prepare("SELECT 1 FROM included_groups WHERE chat_hash = ?").bind(hash).first())) {
+        route = "group_skipped";
+      }
     }
     // La pausa frena todo salvo tus instrucciones (para poder reanudar desde el grupo).
     if (this.isPaused() && route !== "owner_command") route = "paused";
@@ -230,11 +241,46 @@ export class WaBridge extends DurableObject<Env> {
       .bind(m.id, hash, m.isGroup ? 1 : 0, m.fromMe ? 1 : 0, m.kind, route, m.source, Math.floor(m.timestamp))
       .run();
 
-    // Etapa 3: acá se conecta la agrupación por chat (ventana de 90 s) y la clasificación.
-    if (handler && (route === "candidate" || route === "owner_command" || route === "own_context")) await handler(m, route);
+    if (handler && (route === "candidate" || route === "owner_command" || route === "own_context")) await handler(m, route, hash);
 
     if (Math.random() < 0.01) this.sql.exec("DELETE FROM seen WHERE at < ?", now - SEEN_TTL_MS);
     return route;
+  }
+
+  /** Destino de cada mensaje aceptado: el chat correspondiente o tus instrucciones. */
+  private async dispatch(m: InboundMessage, route: Route, hash: string): Promise<void> {
+    if (route === "candidate" || route === "own_context") {
+      await chatStub(this.env, hash).add({ message: m, route, chatHash: hash });
+      return;
+    }
+    if (route === "owner_command") await this.ownerCommand(m);
+  }
+
+  /**
+   * Instrucciones básicas desde el grupo privado. Las instrucciones sobre pedidos
+   * (alternativas, reservar, descartar...) llegan en la Etapa 7.
+   */
+  private async ownerCommand(m: InboundMessage): Promise<void> {
+    const cmd = (m.text ?? "").trim().toLowerCase().replace(/[.!¡¿?]/g, "");
+    if (cmd === "pausa" || cmd === "pausar") {
+      await this.setPaused(true, "owner");
+      await this.sendToPrivateGroup({ text: "⏸️ Asistente en pausa. Escribí *reanudar* para volver.", force: true }, "owner");
+    } else if (cmd === "reanudar" || cmd === "seguir") {
+      await this.setPaused(false, "owner");
+      await this.sendToPrivateGroup({ text: "▶️ Asistente activo.", force: true }, "owner");
+    } else if (cmd === "estado") {
+      const s = await this.status();
+      const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+      const u = await this.env.DB.prepare("SELECT calls FROM usage_daily WHERE day = ?").bind(day).first<{ calls: number }>();
+      const open = await this.env.DB.prepare("SELECT COUNT(*) AS n FROM requests WHERE status NOT IN ('descartado', 'cerrado')").first<{ n: number }>();
+      const text = [
+        `${s.paused ? "⏸️ En pausa" : "▶️ Activo"} · WhatsApp ${s.whatsapp}`,
+        `Clasificaciones hoy: ${u?.calls ?? 0}`,
+        `Pedidos abiertos: ${open?.n ?? 0}`,
+        `Clasificador: ${this.env.ANTHROPIC_API_KEY ? "configurado" : "sin clave"}`,
+      ].join("\n");
+      await this.sendToPrivateGroup({ text, force: true }, "owner");
+    }
   }
 
   // ---------------------------------------------------------------- envíos
