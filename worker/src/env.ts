@@ -1,10 +1,27 @@
 import type { InboundMessage } from "../../shared/protocol";
 import type { WaBridge } from "./bridge";
 import type { ChatSession } from "./chat";
+import type { QuoteRunner } from "./quote/runner";
 
 export interface Env {
   WA_BRIDGE: DurableObjectNamespace<WaBridge>;
   CHAT: DurableObjectNamespace<ChatSession>;
+  QUOTES: DurableObjectNamespace<QuoteRunner>;
+  /** MCP de Sabre (service binding al entrypoint AssistantMcp de sabre-mcp). */
+  SABRE: Fetcher;
+  /** Navegador de Cloudflare (Browser Run) para la imagen de cada opción. */
+  BROWSER: Fetcher;
+  /** URL pública de este Worker (para los enlaces de las imágenes). */
+  PUBLIC_URL: string;
+  /** Cotizador de vouchers y su secreto (ASSISTANT_API_SECRET allá). */
+  VOUCHERS_URL?: string;
+  VOUCHERS_API_SECRET?: string;
+  /** "1": cotiza solo los pedidos nuevos que tienen destino y fecha. */
+  AUTO_QUOTE?: string;
+  /** Máximo de cotizaciones por día (20 por defecto). */
+  QUOTE_DAILY_LIMIT?: string;
+  /** Recargo sobre el precio de Sabre para el precio de venta, en % (0 por defecto). */
+  PRICE_MARKUP_PERCENT?: string;
   DB: D1Database;
   /** Se carga en el panel de Cloudflare (keep_vars). */
   PRIVATE_GROUP_JID?: string;

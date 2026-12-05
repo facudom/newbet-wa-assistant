@@ -11,13 +11,22 @@
     "bindings": [
       { "name": "WA_BRIDGE", "class_name": "WaBridge" },
       // Uno por chat: agrupa mensajes (ventana de 90 s) y los clasifica.
-      { "name": "CHAT", "class_name": "ChatSession" }
+      { "name": "CHAT", "class_name": "ChatSession" },
+      // Una sola instancia: cola de cotizaciones (una por vez; Sabre tiene un área de trabajo).
+      { "name": "QUOTES", "class_name": "QuoteRunner" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["WaBridge"] },
-    { "tag": "v2", "new_sqlite_classes": ["ChatSession"] }
+    { "tag": "v2", "new_sqlite_classes": ["ChatSession"] },
+    { "tag": "v3", "new_sqlite_classes": ["QuoteRunner"] }
   ],
+
+  // MCP de Sabre: entrypoint del asistente (perfil restringido, usuario bot, sin emitir ni cancelar).
+  "services": [{ "binding": "SABRE", "service": "sabre-mcp", "entrypoint": "AssistantMcp" }],
+
+  // Navegador de Cloudflare para sacar la imagen de cada opción del cotizador.
+  "browser": { "binding": "BROWSER" },
 
   // Datos del asistente: auditoría, registro de entrantes (sin texto), exclusiones.
   // Sin "database_id": wrangler la crea en el primer deploy.
@@ -27,7 +36,12 @@
   "vars": {
     "PRIVATE_GROUP_JID": "120363412563977408@g.us",
     "BATCH_WINDOW_SECONDS": "90",
-    "CLASSIFIER_DAILY_LIMIT": "300"
+    "CLASSIFIER_DAILY_LIMIT": "300",
+    "PUBLIC_URL": "https://newbet-wa-assistant.facud7.workers.dev",
+    "VOUCHERS_URL": "https://vouchers.newbet.com.ar",
+    "AUTO_QUOTE": "1",
+    "QUOTE_DAILY_LIMIT": "20",
+    "PRICE_MARKUP_PERCENT": "0"
   },
   // OWNER_JIDS (opcional) se puede cargar en el panel; keep_vars evita que un deploy lo borre.
   "keep_vars": true
@@ -35,5 +49,6 @@
   //   npx wrangler secret put BRIDGE_SECRET   (igual que en el gateway; openssl rand -hex 32)
   //   npx wrangler secret put ADMIN_TOKEN     (para /admin/*; openssl rand -hex 32)
   //   npx wrangler secret put HASH_KEY        (para seudonimizar chats; openssl rand -hex 32)
-  //   npx wrangler secret put ANTHROPIC_API_KEY (clasificador; sin ella no se clasifica nada)
+  //   npx wrangler secret put ANTHROPIC_API_KEY (clasificador y cotizador)
+  //   npx wrangler secret put VOUCHERS_API_SECRET (igual que ASSISTANT_API_SECRET de newbet-vouchers)
 }

@@ -14,7 +14,8 @@ import type { InboundMessage } from "../../shared/protocol";
 import { AGENCY_CATEGORIES, CLASSIFIER_MODEL, getClassifier, type ChatLine, type Classification } from "./classifier";
 import { bridgeStub, type Env } from "./env";
 import { phoneFromJid, requestCard, requestCode } from "./notify";
-import { isTrivial, looksTravelRelated } from "./redact";
+import { isTrivial, looksTravelRelated, redactPii } from "./redact";
+import { quotesStub } from "./quote/runner";
 import { audit } from "./util";
 
 const CONTEXT_MAX_MESSAGES = 30;
@@ -237,6 +238,21 @@ export class ChatSession extends DurableObject<Env> {
     }
   }
 
+  /** Conversación reciente para cotizar (sin teléfonos ni documentos). */
+  async conversationForQuote(maxLines = 25): Promise<{ text: string; clientName?: string }> {
+    const rows = this.sql
+      .exec<{ at: number; who: string; text: string }>("SELECT at, who, text FROM msgs ORDER BY at DESC LIMIT ?", maxLines)
+      .toArray()
+      .reverse();
+    const fmt = (s: number) =>
+      new Date(s * 1000).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const clientName = this.get("client_name");
+    return {
+      text: rows.map((r) => `[${fmt(r.at)}] ${r.who}: ${redactPii(r.text).slice(0, 1500)}`).join("\n"),
+      ...(clientName ? { clientName } : {}),
+    };
+  }
+
   /** Borra todo lo guardado de este chat (al pasar a la lista negra). */
   async forget(): Promise<void> {
     await this.ctx.storage.deleteAlarm();
@@ -300,6 +316,10 @@ export class ChatSession extends DurableObject<Env> {
     const sent = await bridgeStub(this.env).sendToPrivateGroup({ text });
     if (sent.ok && sent.cmdId) {
       await this.env.DB.prepare("INSERT OR IGNORE INTO request_notifications (cmd_id, request_id) VALUES (?, ?)").bind(sent.cmdId, id).run();
+    }
+    // Cotización automática de pedidos nuevos con destino y fecha (AUTO_QUOTE=1).
+    if (!continues && c.category === "pedido_nuevo" && c.trip.destinations.length && c.trip.depart_date && this.env.AUTO_QUOTE === "1") {
+      await quotesStub(this.env).enqueue(id);
     }
     return id;
   }

@@ -10,6 +10,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { HEARTBEAT, HEARTBEAT_ACK, parseGatewayFrame, type GatewayStatus, type InboundMessage, type WorkerFrame } from "../../shared/protocol";
 import { canonicalChatJid, chatStub, list, type Env } from "./env";
+import { quotesStub } from "./quote/runner";
 import { routeMessage, type Route } from "./routing";
 import { audit, chatHash } from "./util";
 
@@ -273,7 +274,19 @@ export class WaBridge extends DurableObject<Env> {
       .replace(/[.!¡¿?]/g, "")
       .trim();
     const simulated = /^simular\s+([\s\S]+)$/i.exec((m.text ?? "").trim());
-    if (simulated) {
+    const quoteCmd = /^cotiz[aá]r?\s+NB-?0*(\d+)\s*([\s\S]*)$/i.exec((m.text ?? "").trim());
+    if (quoteCmd) {
+      const id = Number(quoteCmd[1]);
+      const exists = await this.env.DB.prepare("SELECT 1 FROM requests WHERE id = ?").bind(id).first();
+      if (!exists) {
+        await this.sendToPrivateGroup({ text: `No encuentro el pedido NB-${String(id).padStart(4, "0")}.`, force: true }, "owner");
+        return;
+      }
+      const instruction = quoteCmd[2]?.trim() || undefined;
+      const { position } = await quotesStub(this.env).enqueue(id, instruction);
+      await audit(this.env.DB, "owner", "quote_request", { request: id });
+      if (position > 1) await this.sendToPrivateGroup({ text: `⏳ En cola (posición ${position}).`, force: true }, "owner");
+    } else if (simulated) {
       await this.simulateClient(m, simulated[1]!.trim());
     } else if (YES.has(cmd) || NO.has(cmd)) {
       await this.answerBlacklist(m, YES.has(cmd));

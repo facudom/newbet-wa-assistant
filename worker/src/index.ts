@@ -10,14 +10,18 @@
 //        POST /admin/groups        {"jid": string, "label": string}   → incluir un grupo en el análisis
 //        DELETE /admin/groups      {"jid": string}
 //        GET  /admin/requests?limit=20
+//        POST /admin/quote         {"request": 1, "instruction"?: string}  → cotizar un pedido
 //        GET  /admin/audit?limit=50
 
 import { AUTH_HEADER, verifyHandshake } from "../../shared/protocol";
 import { bridgeStub, type Env } from "./env";
+import { verifyMediaUrl } from "./quote/image";
+import { quotesStub } from "./quote/runner";
 import { audit, chatHash, json, safeEqual } from "./util";
 
 export { WaBridge } from "./bridge";
 export { ChatSession } from "./chat";
+export { QuoteRunner } from "./quote/runner";
 
 async function isAdmin(request: Request, env: Env): Promise<boolean> {
   const h = request.headers.get("authorization") ?? "";
@@ -79,6 +83,13 @@ async function admin(request: Request, env: Env, path: string): Promise<Response
       .all();
     return json(results);
   }
+  if (method === "POST" && path === "/admin/quote") {
+    const body = (await request.json().catch(() => ({}))) as { request?: unknown; instruction?: unknown };
+    const id = Number(body.request);
+    if (!Number.isInteger(id) || id < 1) return json({ error: "request inválido" }, 400);
+    const instruction = typeof body.instruction === "string" ? body.instruction.slice(0, 500) : undefined;
+    return json(await quotesStub(env).enqueue(id, instruction), 202);
+  }
   if (method === "GET" && path === "/admin/audit") {
     const limit = Math.min(200, Math.max(1, Number(new URL(request.url).searchParams.get("limit") ?? 50) || 50));
     const { results } = await env.DB.prepare("SELECT at, actor, action, detail FROM audit_log ORDER BY id DESC LIMIT ?").bind(limit).all();
@@ -92,6 +103,14 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") return json({ ok: true });
+
+    // Imágenes de las cotizaciones: solo con enlace firmado y vigente (lo usa el gateway).
+    if (url.pathname.startsWith("/media/")) {
+      const id = await verifyMediaUrl(env, url);
+      const png = id ? await quotesStub(env).media(id) : undefined;
+      if (!png) return new Response("Not found", { status: 404 });
+      return new Response(png, { headers: { "content-type": "image/png", "cache-control": "private, no-store" } });
+    }
 
     if (url.pathname === "/bridge") {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Se esperaba WebSocket", { status: 426 });
