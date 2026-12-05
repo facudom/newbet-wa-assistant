@@ -73,7 +73,7 @@ export class WhatsApp {
       auth: state,
       ...(version ? { version } : {}),
       logger: baileysLogger as never,
-      browser: Browsers.macOS("Desktop"),
+      browser: Browsers.macOS("Chrome"),
       // No marcar "en línea": si no, el teléfono deja de mostrar notificaciones.
       markOnlineOnConnect: false,
       // No traer el historial completo al vincular: solo mensajes nuevos.
@@ -88,7 +88,22 @@ export class WhatsApp {
 
     sock.ev.on("creds.update", saveCreds);
 
+    let pairingRequested = false;
     sock.ev.on("connection.update", (u) => {
+      if (u.qr && this.cfg.pairingPhone && !state.creds.registered) {
+        if (pairingRequested) return;
+        pairingRequested = true;
+        this.setStatus("qr");
+        sock
+          .requestPairingCode(this.cfg.pairingPhone)
+          .then((code) => {
+            const pretty = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+            this.logger.warn("whatsapp: en el teléfono, Dispositivos vinculados → Vincular un dispositivo → Vincular con número de teléfono, e ingresá el código:");
+            console.log(`\n    CÓDIGO DE VINCULACIÓN:  ${pretty}\n`);
+          })
+          .catch((e) => this.logger.error({ err: String(e) }, "whatsapp: no se pudo pedir el código de vinculación"));
+        return;
+      }
       if (u.qr) {
         this.setStatus("qr");
         this.logger.warn("whatsapp: escaneá este QR desde WhatsApp → Dispositivos vinculados → Vincular un dispositivo");

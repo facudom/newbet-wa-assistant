@@ -17,6 +17,8 @@ export interface GatewayConfig {
   recoveryWindowHours: number;
   /** Muestra en el log los grupos (nombre + JID) al conectar, para configurar PRIVATE_GROUP_JID. */
   listGroups: boolean;
+  /** Si está, se vincula con código de 8 caracteres para este número (solo dígitos, con código de país) en vez de QR. */
+  pairingPhone?: string;
   logLevel: string;
   baileysLogLevel: string;
 }
@@ -46,6 +48,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     throw new Error("PRIVATE_GROUP_JID tiene que ser el JID de un grupo (termina en @g.us)");
   }
 
+  const pairingPhone = (env.PAIRING_PHONE ?? "").replace(/\D/g, "");
+  if (pairingPhone && (pairingPhone.length < 10 || pairingPhone.length > 15)) {
+    throw new Error("PAIRING_PHONE tiene que ser tu número con código de país, solo dígitos (ej. 5491112345678)");
+  }
+
   return {
     bridgeUrl,
     bridgeSecret,
@@ -59,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     healthPort: Number(env.HEALTH_PORT ?? 8080),
     recoveryWindowHours: Number(env.RECOVERY_WINDOW_HOURS ?? 24),
     listGroups: env.LIST_GROUPS === "1" || env.LIST_GROUPS === "true",
+    ...(pairingPhone ? { pairingPhone } : {}),
     logLevel: env.LOG_LEVEL?.trim() || "info",
     baileysLogLevel: env.BAILEYS_LOG_LEVEL?.trim() || "error",
   };

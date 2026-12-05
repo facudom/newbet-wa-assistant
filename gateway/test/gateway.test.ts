@@ -156,6 +156,9 @@ describe("configuración", () => {
     expect(() => loadConfig({ ...base, BRIDGE_URL: "ws://wa.example/bridge" })).toThrow();
     expect(() => loadConfig({ ...base, BRIDGE_SECRET: "x" })).toThrow();
     expect(() => loadConfig({ ...base, PRIVATE_GROUP_JID: "549@s.whatsapp.net" })).toThrow();
+    expect(loadConfig({ ...base, PAIRING_PHONE: "+54 9 11 1234-5678" }).pairingPhone).toBe("5491112345678");
+    expect(loadConfig(base).pairingPhone).toBeUndefined();
+    expect(() => loadConfig({ ...base, PAIRING_PHONE: "1234" })).toThrow();
   });
   it("enmascara JIDs en logs", () => {
     expect(maskJid("5491155554321:3@s.whatsapp.net")).toBe("…4321@s.whatsapp.net");

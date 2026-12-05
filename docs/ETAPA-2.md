@@ -58,6 +58,8 @@ docker compose logs -f wa-gateway      # aparece el QR
 
 En el teléfono: **WhatsApp → Dispositivos vinculados → Vincular un dispositivo** y escanear el QR.
 
+Si el QR no funciona: poner `PAIRING_PHONE=549...` (tu número, solo dígitos) en `.env`, `docker compose up -d` y en los logs aparece un **código de 8 caracteres**; en el teléfono elegir **Vincular con número de teléfono** e ingresarlo.
+
 Guardá `SESSION_KEY` en un lugar seguro: sin ella, la sesión guardada no se puede leer y hay que volver a vincular.
 
 ### 3. Grupo privado
