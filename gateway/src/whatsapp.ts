@@ -28,6 +28,7 @@ export interface WhatsAppEvents {
 
 export class WhatsApp {
   private sock?: WASocket;
+  private presenceTimer?: ReturnType<typeof setInterval>;
   private attempt = 0;
   private stopped = false;
   private reconnectTimer?: NodeJS.Timeout;
@@ -50,6 +51,7 @@ export class WhatsApp {
   }
 
   stop(): void {
+    clearInterval(this.presenceTimer);
     this.stopped = true;
     clearTimeout(this.reconnectTimer);
     this.sock?.end(undefined);
@@ -116,6 +118,11 @@ export class WhatsApp {
         this.selfLid = (sock.user as { lid?: string } | undefined)?.lid;
         this.logger.info({ self: maskJid(this.selfJid) }, "whatsapp: conectado");
         this.setStatus("open");
+        this.goOffline(sock);
+        // Cada 5 minutos, por si WhatsApp lo vuelve a marcar en línea.
+        clearInterval(this.presenceTimer);
+        this.presenceTimer = setInterval(() => this.sock === sock && this.goOffline(sock), 5 * 60_000);
+        this.presenceTimer.unref?.();
         void this.loadGroups(sock);
       }
       if (u.connection === "close") {
@@ -206,10 +213,20 @@ export class WhatsApp {
       if (!id) throw new Error("WhatsApp no devolvió ID");
       if (sent.message) this.rememberSent(id, sent.message);
       this.events.onSent(cmd.cmdId, id);
+      // Enviar deja este dispositivo "en línea" y el celular deja de mostrar notificaciones.
+      this.goOffline(sock);
     } catch (err) {
       this.logger.error({ cmdId: cmd.cmdId, err: String(err) }, "whatsapp: error al enviar");
       this.events.onSendFailed(cmd.cmdId, "error al enviar");
     }
+  }
+
+  /**
+   * Marca este dispositivo como "no disponible". Mientras un dispositivo vinculado figura en línea,
+   * WhatsApp no manda las notificaciones al celular.
+   */
+  private goOffline(sock: WASocket) {
+    sock.sendPresenceUpdate("unavailable").catch((e) => this.logger.debug({ err: String(e) }, "whatsapp: presencia"));
   }
 
   private rememberSent(id: string, message: proto.IMessage) {
