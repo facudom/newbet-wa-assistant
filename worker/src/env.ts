@@ -24,6 +24,8 @@ export interface Env {
   PRICE_MARKUP_PERCENT?: string;
   /** "1": deja reservada cada alternativa cuando hay nombres completos (sin emitir). */
   AUTO_BOOK?: string;
+  /** Máximo de mensajes libres por día que atiende el asistente del grupo (default 100). */
+  ASSISTANT_DAILY_LIMIT?: string;
   /** Teléfono de la agencia para el campo de contacto de la reserva (solo números). */
   AGENCY_PHONE?: string;
   DB: D1Database;

@@ -262,8 +262,8 @@ export class WaBridge extends DurableObject<Env> {
   }
 
   /**
-   * Instrucciones básicas desde el grupo privado. Las instrucciones sobre pedidos
-   * (alternativas, reservar, descartar...) llegan en la Etapa 7.
+   * Instrucciones desde el grupo privado: comandos fijos y, para todo lo demás, el asistente
+   * (Claude con Sabre), que entiende texto libre.
    */
   private async ownerCommand(m: InboundMessage): Promise<void> {
     const cmd = (m.text ?? "")
@@ -297,7 +297,8 @@ export class WaBridge extends DurableObject<Env> {
     } else if (simulated) {
       await this.simulateClient(m, simulated[1]!.trim());
     } else if (YES.has(cmd) || NO.has(cmd)) {
-      await this.answerBlacklist(m, YES.has(cmd));
+      // "sí"/"no" sin pregunta de lista negra pendiente: es una respuesta para el asistente.
+      if (!(await this.answerBlacklist(m, YES.has(cmd)))) await this.askAssistant(m);
     } else if (cmd === "lista negra") {
       const { results } = await this.env.DB.prepare("SELECT label FROM exclusions ORDER BY created_at DESC LIMIT 50").all<{ label: string }>();
       const text = results.length ? `🚫 Lista negra (${results.length}):\n${results.map((r) => `• ${r.label}`).join("\n")}` : "🚫 La lista negra está vacía.";
@@ -320,7 +321,16 @@ export class WaBridge extends DurableObject<Env> {
         `Clasificador: ${this.env.ANTHROPIC_API_KEY ? "configurado" : "sin clave"}`,
       ].join("\n");
       await this.sendToPrivateGroup({ text, force: true }, "owner");
+    } else if ((m.text ?? "").trim()) {
+      await this.askAssistant(m);
     }
+  }
+
+  /** Cualquier otra cosa: la atiende el asistente (Claude + Sabre) y contesta en el grupo. */
+  private async askAssistant(m: InboundMessage): Promise<void> {
+    const { busy } = await quotesStub(this.env).ask((m.text ?? "").trim(), m.quotedText);
+    await audit(this.env.DB, "owner", "assistant_ask");
+    await this.sendToPrivateGroup({ text: busy ? "👀 Lo veo apenas termine lo que está en curso." : "👀 Lo veo…", force: true }, "owner");
   }
 
   /**
@@ -366,7 +376,7 @@ export class WaBridge extends DurableObject<Env> {
     if (position > 1) await this.sendToPrivateGroup({ text: `⏳ En cola (posición ${position}).`, force: true }, "owner");
   }
 
-  private async answerBlacklist(m: InboundMessage, yes: boolean): Promise<void> {
+  private async answerBlacklist(m: InboundMessage, yes: boolean): Promise<boolean> {
     type Row = { chat_hash: string; label: string };
     let row: Row | null = null;
     if (m.quotedId) {
@@ -374,16 +384,20 @@ export class WaBridge extends DurableObject<Env> {
       if (cmd) {
         row = await this.env.DB.prepare("SELECT chat_hash, label FROM blacklist_suggestions WHERE cmd_id = ? AND status = 'pendiente'").bind(cmd).first<Row>();
       }
-      if (!row) return; // citó otro mensaje: no es para esto
+      if (!row) return false; // citó otro mensaje: no es para esto
     } else {
       const { results } = await this.env.DB.prepare(
-        "SELECT chat_hash, label FROM blacklist_suggestions WHERE status = 'pendiente' AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day') LIMIT 2",
-      ).all<Row>();
+        "SELECT chat_hash, label, created_at FROM blacklist_suggestions WHERE status = 'pendiente' AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day') LIMIT 2",
+      ).all<Row & { created_at: string }>();
+      // Si el asistente te contestó después de la pregunta, el "sí"/"no" es para el asistente.
+      const lastReply = await quotesStub(this.env).lastReplyAt();
+      if (results.length === 1 && lastReply > Date.parse(results[0]!.created_at)) return false;
       if (results.length !== 1) {
         if (results.length > 1) {
           await this.sendToPrivateGroup({ text: "Hay varias preguntas pendientes: respondé citando la que corresponde.", force: true }, "owner");
+          return true;
         }
-        return;
+        return false;
       }
       row = results[0]!;
     }
@@ -404,6 +418,7 @@ export class WaBridge extends DurableObject<Env> {
       await audit(this.env.DB, "owner", "exclusion_rejected");
       await this.sendToPrivateGroup({ text: `👍 Ok, sigo revisando *${row.label}*.`, force: true }, "owner");
     }
+    return true;
   }
 
   // ---------------------------------------------------------------- envíos
