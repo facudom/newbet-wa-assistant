@@ -94,7 +94,7 @@ describe("asistente del grupo", () => {
   it("modifica una reserva existente: edita por terminal y confirma el ER de esta consulta", async () => {
     const { client } = scriptedClaude([
       [tool("t1", "sabre_comando", { comando: "*ABCDEF" })],
-      [tool("t2", "sabre_comando", { comando: "91152747500-A" }), tool("t3", "sabre_comando", { comando: "6ASISTENTE" })],
+      [tool("t2", "sabre_comando", { comando: "91152747500-A" }), tool("t3", "sabre_comando", { comando: "6AW" })],
       [tool("t4", "sabre_comando", { comando: "ER" })],
       [tool("t5", "sabre_confirmar", { codigo: "er777" })],
       [{ type: "text", text: "Listo, agregué el teléfono a ABCDEF." }],

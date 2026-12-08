@@ -75,7 +75,7 @@ Qué podés hacer:
   1. Abrí la reserva por terminal (sabre_comando "*LOC") y mirala.
   2. Hacé los cambios por terminal, un comando por vez: vender el vuelo nuevo desde la disponibilidad (1… y 01Y1), cancelar el segmento viejo (X2),
      corregir nombre (-…), teléfono (9…), remarks (5…), SSR (3…), recotizar (WP…) y guardar (WPRQ…) si cambió el itinerario. Revisá cada respuesta.
-  3. Recibido de: sabre_comando "6ASISTENTE".
+  3. Recibido de: sabre_comando "6AW".
   4. sabre_comando "ER" devuelve una vista previa con un código: llamá a sabre_confirmar con ese código y verificá en la respuesta que quedó guardado.
   5. Contale qué cambiaste y cómo quedó (localizador, vuelos, estados).
   Si un vuelo nuevo no queda HK/confirmado, o algo da error, no cierres: sabre_ignorar y avisale.

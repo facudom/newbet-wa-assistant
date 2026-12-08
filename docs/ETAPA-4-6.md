@@ -44,7 +44,7 @@ Todo lo que Facundo escribe en "Pedidos NB" y no es un comando fijo lo atiende u
 entiende lenguaje natural, consulta Sabre por el MCP (perfil "asistente") y contesta en el grupo:
 disponibilidad, tarifas, ver un PNR, cotizar algo puntual, crear una reserva nueva con los nombres que
 él escribe, modificar una reserva existente que él indique (cambio de vuelo, nombres, contactos, SSR,
-remarks, recotizar; cierra con 6ASISTENTE + ER vía vista previa), listar/ver pedidos y mandar un pedido a la cotización completa (`cotizar_pedido`, `nuevo_pedido`).
+remarks, recotizar; cierra con 6AW + ER vía vista previa), listar/ver pedidos y mandar un pedido a la cotización completa (`cotizar_pedido`, `nuevo_pedido`).
 
 - Responde "👀 Lo veo…" al recibir y después la respuesta. Tiene prioridad sobre la cola de cotizaciones.
 - Recuerda las últimas 12 intervenciones de las últimas 6 h (para seguir la charla: "dale", "la segunda").
