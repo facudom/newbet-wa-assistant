@@ -40,7 +40,7 @@
 
 ## Asistente en el grupo (texto libre)
 
-Todo lo que Facundo escribe en "Pedidos NB" y no es un comando fijo lo atiende un asistente (Opus) que
+Todo lo que Facundo escribe en "Pedidos NB" y no es un comando fijo lo atiende un asistente (Sonnet) que
 entiende lenguaje natural, consulta Sabre por el MCP (perfil "asistente") y contesta en el grupo:
 disponibilidad, tarifas, ver un PNR, cotizar algo puntual, crear una reserva nueva con los nombres que
 él escribe, listar/ver pedidos y mandar un pedido a la cotización completa (`cotizar_pedido`, `nuevo_pedido`).

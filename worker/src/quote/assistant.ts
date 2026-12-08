@@ -1,5 +1,5 @@
 // Asistente conversacional del grupo privado: todo lo que Facundo escribe en "Pedidos NB" que no
-// es un comando fijo llega acá. Claude (Opus) entiende el pedido, consulta Sabre por el MCP
+// es un comando fijo llega acá. Claude (Sonnet) entiende el pedido, consulta Sabre por el MCP
 // (perfil "asistente") y responde en el grupo.
 //
 // Seguridad:
@@ -13,7 +13,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { SabreTools } from "./agent";
 import type { McpTool } from "../sabre/mcp-client";
 
-export const ASSISTANT_MODEL = "claude-opus-5-5";
+export const ASSISTANT_MODEL = "claude-sonnet-5-5";
 const MAX_STEPS = 35;
 const MAX_TOOL_TEXT = 14_000;
 
