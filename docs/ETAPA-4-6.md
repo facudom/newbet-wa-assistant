@@ -49,8 +49,9 @@ remarks, recotizar; cierra con 6AW + ER vía vista previa), listar/ver pedidos y
 - Responde "👀 Lo veo…" al recibir y después la respuesta. Tiene prioridad sobre la cola de cotizaciones.
 - Recuerda las últimas 12 intervenciones de las últimas 6 h (para seguir la charla: "dale", "la segunda").
 - Si citás un mensaje, el texto citado va como contexto.
-- No puede emitir, cancelar una reserva entera (XI) ni usar colas (no tiene las herramientas y el MCP lo
-  bloquea). `sabre_confirmar` solo acepta el código de una vista previa generada en la misma consulta,
+- Cancela una reserva si se lo pedís (sabre_cancelar_reserva, 6AW), solo con un localizador que aparece en
+  lo que escribiste o en la charla con él.
+- No puede emitir ni usar colas (no tiene las herramientas y el MCP lo bloquea). `sabre_confirmar` solo acepta el código de una vista previa generada en la misma consulta,
   y el MCP solo deja confirmar el cierre ER.
 - Límite diario: `ASSISTANT_DAILY_LIMIT` (100 por defecto). En el registro de auditoría no se guarda el texto.
 - "sí"/"no" sin citar van a la lista negra solo si la pregunta es más nueva que la última respuesta del asistente.

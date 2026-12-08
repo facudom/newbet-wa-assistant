@@ -72,7 +72,7 @@ describe("asistente del grupo", () => {
     const r = await runAssistant({ client, sabre, actions }, INPUT);
     const offered = (bodies[0]!.tools as { name: string }[]).map((t) => t.name);
     expect(offered).not.toContain("sabre_emitir");
-    expect(offered).not.toContain("sabre_cancelar_reserva");
+    expect(offered).toContain("sabre_cancelar_reserva");
     expect(offered).toEqual(expect.arrayContaining(["sabre_disponibilidad", "sabre_ver_pnr", "listar_pedidos", "cotizar_pedido"]));
     expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_disponibilidad", "sabre_ignorar"]);
     expect(r.reply).toBe("Hay AA 900 a las 21:35.");
@@ -103,6 +103,22 @@ describe("asistente del grupo", () => {
     const r = await runAssistant({ client, sabre, actions }, { ...INPUT, text: "agregale el teléfono 1152747500 a ABCDEF" });
     expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_comando", "sabre_comando", "sabre_comando", "sabre_comando", "sabre_confirmar", "sabre_ignorar"]);
     expect(r.reply).toContain("ABCDEF");
+  });
+
+  it("cancela solo una reserva cuyo localizador escribió Facundo", async () => {
+    const { client } = scriptedClaude([
+      [tool("t1", "sabre_cancelar_reserva", { localizador: "ZZZZZZ" })],
+      [tool("t2", "sabre_cancelar_reserva", { localizador: "cugzkk" })],
+      [tool("t3", "sabre_confirmar", { codigo: "cx1" })],
+      [{ type: "text", text: "Cancelada CUGZKK." }],
+    ]);
+    const sabre = fakeSabre();
+    const base = sabre.call;
+    sabre.call = async (name, args) => (name === "sabre_cancelar_reserva" ? (sabre.calls.push({ name, args }), { text: "Código de confirmación: cx1", isError: false }) : base(name, args));
+    const r = await runAssistant({ client, sabre, actions }, { ...INPUT, text: "cancelá la CUGZKK" });
+    expect(sabre.calls.filter((c) => c.name === "sabre_cancelar_reserva").map((c) => c.args.localizador)).toEqual(["cugzkk"]);
+    expect(sabre.calls.map((c) => c.name)).toContain("sabre_confirmar");
+    expect(r.reply).toContain("CUGZKK");
   });
 
   it("parte los mensajes largos", () => {
