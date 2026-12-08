@@ -39,12 +39,13 @@ const tool = (id: string, name: string, input: Record<string, unknown> = {}) => 
 
 function fakeSabre(): SabreTools & { calls: { name: string; args: Record<string, unknown> }[] } {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
-  const names = ["sabre_disponibilidad", "sabre_ver_pnr", "sabre_ignorar", "sabre_crear_reserva", "sabre_confirmar", "sabre_emitir", "sabre_cancelar_reserva"];
+  const names = ["sabre_disponibilidad", "sabre_ver_pnr", "sabre_ignorar", "sabre_comando", "sabre_crear_reserva", "sabre_confirmar", "sabre_emitir", "sabre_cancelar_reserva"];
   return {
     calls,
     list: async () => names.map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } })),
     call: async (name, args) => {
       calls.push({ name, args });
+      if (name === "sabre_comando" && args.comando === "ER") return { text: "Vista previa: cerrar transacción\nCódigo de confirmación: er777", isError: false };
       if (name === "sabre_crear_reserva") return { text: "Vista previa…\nCódigo de confirmación: abc123", isError: false };
       if (name === "sabre_confirmar") return { text: "OK 0512 XYZABC", isError: false };
       return { text: `ok ${name}`, isError: false };
@@ -88,6 +89,20 @@ describe("asistente del grupo", () => {
     const r = await runAssistant({ client, sabre, actions }, INPUT);
     expect(sabre.calls.filter((c) => c.name === "sabre_confirmar").map((c) => c.args.codigo)).toEqual(["abc123"]);
     expect(r.bookings).toEqual(["XYZABC"]);
+  });
+
+  it("modifica una reserva existente: edita por terminal y confirma el ER de esta consulta", async () => {
+    const { client } = scriptedClaude([
+      [tool("t1", "sabre_comando", { comando: "*ABCDEF" })],
+      [tool("t2", "sabre_comando", { comando: "91152747500-A" }), tool("t3", "sabre_comando", { comando: "6ASISTENTE" })],
+      [tool("t4", "sabre_comando", { comando: "ER" })],
+      [tool("t5", "sabre_confirmar", { codigo: "er777" })],
+      [{ type: "text", text: "Listo, agregué el teléfono a ABCDEF." }],
+    ]);
+    const sabre = fakeSabre();
+    const r = await runAssistant({ client, sabre, actions }, { ...INPUT, text: "agregale el teléfono 1152747500 a ABCDEF" });
+    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_comando", "sabre_comando", "sabre_comando", "sabre_comando", "sabre_confirmar", "sabre_ignorar"]);
+    expect(r.reply).toContain("ABCDEF");
   });
 
   it("parte los mensajes largos", () => {

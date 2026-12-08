@@ -43,12 +43,14 @@
 Todo lo que Facundo escribe en "Pedidos NB" y no es un comando fijo lo atiende un asistente (Sonnet) que
 entiende lenguaje natural, consulta Sabre por el MCP (perfil "asistente") y contesta en el grupo:
 disponibilidad, tarifas, ver un PNR, cotizar algo puntual, crear una reserva nueva con los nombres que
-él escribe, listar/ver pedidos y mandar un pedido a la cotización completa (`cotizar_pedido`, `nuevo_pedido`).
+él escribe, modificar una reserva existente que él indique (cambio de vuelo, nombres, contactos, SSR,
+remarks, recotizar; cierra con 6ASISTENTE + ER vía vista previa), listar/ver pedidos y mandar un pedido a la cotización completa (`cotizar_pedido`, `nuevo_pedido`).
 
 - Responde "👀 Lo veo…" al recibir y después la respuesta. Tiene prioridad sobre la cola de cotizaciones.
 - Recuerda las últimas 12 intervenciones de las últimas 6 h (para seguir la charla: "dale", "la segunda").
 - Si citás un mensaje, el texto citado va como contexto.
-- No puede emitir, cancelar ni modificar reservas existentes (no tiene las herramientas y el MCP lo
-  bloquea). `sabre_confirmar` solo acepta el código de una reserva preparada en la misma consulta.
+- No puede emitir, cancelar una reserva entera (XI) ni usar colas (no tiene las herramientas y el MCP lo
+  bloquea). `sabre_confirmar` solo acepta el código de una vista previa generada en la misma consulta,
+  y el MCP solo deja confirmar el cierre ER.
 - Límite diario: `ASSISTANT_DAILY_LIMIT` (100 por defecto). En el registro de auditoría no se guarda el texto.
 - "sí"/"no" sin citar van a la lista negra solo si la pregunta es más nueva que la última respuesta del asistente.
