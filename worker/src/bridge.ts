@@ -246,6 +246,8 @@ export class WaBridge extends DurableObject<Env> {
       .bind(m.id, hash, m.isGroup ? 1 : 0, m.fromMe ? 1 : 0, m.kind, route, m.source, Math.floor(m.timestamp))
       .run();
 
+    // Diagnóstico sin datos sensibles (ni texto ni números): solo qué ruta tomó cada mensaje.
+    console.log(JSON.stringify({ evt: "inbound", route, kind: m.kind, fromMe: m.fromMe, isGroup: m.isGroup, source: m.source, hasText: Boolean(m.text?.trim()) }));
     if (handler && (route === "candidate" || route === "owner_command" || route === "own_context")) await handler(m, route, hash);
 
     if (Math.random() < 0.01) this.sql.exec("DELETE FROM seen WHERE at < ?", now - SEEN_TTL_MS);
@@ -328,6 +330,7 @@ export class WaBridge extends DurableObject<Env> {
 
   /** Cualquier otra cosa: la atiende el asistente (Claude + Sabre) y contesta en el grupo. */
   private async askAssistant(m: InboundMessage): Promise<void> {
+    console.log(JSON.stringify({ evt: "owner_ask" }));
     const { busy } = await quotesStub(this.env).ask((m.text ?? "").trim(), m.quotedText);
     await audit(this.env.DB, "owner", "assistant_ask");
     await this.sendToPrivateGroup({ text: busy ? "👀 Lo veo apenas termine lo que está en curso." : "👀 Lo veo…", force: true }, "owner");

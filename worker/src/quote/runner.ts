@@ -319,9 +319,11 @@ export class QuoteRunner extends DurableObject<Env> {
       const run = quoteOverrides.assistant ?? ((i: AssistantInput, a: OwnerActions) => this.runAssistantAgent(i, a));
       const r = await run(input, this.ownerActions());
       reply = r.reply.trim() || "Listo.";
+      console.log(JSON.stringify({ evt: "assistant_done", steps: r.steps, tokens: r.inputTokens + r.outputTokens }));
       await audit(this.env.DB, "owner", "assistant", { steps: r.steps, tokens: r.inputTokens + r.outputTokens, bookings: r.bookings });
     } catch (err) {
       reply = `⚠️ No pude resolverlo: ${String(err).slice(0, 200)}`;
+      console.log(JSON.stringify({ evt: "assistant_error", error: String(err).slice(0, 300) }));
       await audit(this.env.DB, "system", "assistant_error", { error: String(err).slice(0, 200) });
     }
     const now = Date.now();
