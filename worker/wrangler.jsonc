@@ -25,6 +25,9 @@
   // MCP de Sabre: entrypoint del asistente (perfil restringido, usuario bot, sin emitir ni cancelar).
   "services": [{ "binding": "SABRE", "service": "sabre-mcp", "entrypoint": "AssistantMcp" }],
 
+  // Workers AI: Whisper para transcribir las notas de voz (sin Claude).
+  "ai": { "binding": "AI" },
+
   // Navegador de Cloudflare para sacar la imagen de cada opción del cotizador.
   "browser": { "binding": "BROWSER" },
 
@@ -44,6 +47,8 @@
     "PRICE_MARKUP_PERCENT": "0",
     // Deja reservada (sin emitir) una alternativa por aerolínea cuando el cliente pasó los nombres completos.
     "AUTO_BOOK": "1",
+    // Máximo de audios transcriptos por día (Whisper).
+    "TRANSCRIBE_DAILY_LIMIT": "300",
     "AGENCY_PHONE": "541152747500"
   },
   // OWNER_JIDS (opcional) se puede cargar en el panel; keep_vars evita que un deploy lo borre.

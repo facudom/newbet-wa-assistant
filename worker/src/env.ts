@@ -9,6 +9,10 @@ export interface Env {
   QUOTES: DurableObjectNamespace<QuoteRunner>;
   /** MCP de Sabre (service binding al entrypoint AssistantMcp de sabre-mcp). */
   SABRE: Fetcher;
+  /** Workers AI (Whisper) para transcribir notas de voz. */
+  AI: Ai;
+  /** Máximo de audios transcriptos por día (300 por defecto). */
+  TRANSCRIBE_DAILY_LIMIT?: string;
   /** Navegador de Cloudflare (Browser Run) para la imagen de cada opción. */
   BROWSER: Fetcher;
   /** URL pública de este Worker (para los enlaces de las imágenes). */

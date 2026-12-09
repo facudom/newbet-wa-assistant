@@ -6,6 +6,7 @@ import { PROTOCOL_VERSION, type GatewayFrame } from "../../shared/protocol.js";
 import { Bridge } from "./bridge.js";
 import { loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
+import { httpTranscriber } from "./transcribe.js";
 import { Outbox } from "./outbox.js";
 import { WhatsApp } from "./whatsapp.js";
 
@@ -45,6 +46,7 @@ async function main() {
     },
     onSent: (cmdId, waMessageId) => bridge.sendNow({ t: "sent", cmdId, waMessageId }),
     onSendFailed: (cmdId, reason) => bridge.sendNow({ t: "send_failed", cmdId, reason }),
+    transcribe: httpTranscriber(cfg.bridgeUrl, cfg.bridgeSecret),
   });
 
   const health = createServer(async (req, res) => {

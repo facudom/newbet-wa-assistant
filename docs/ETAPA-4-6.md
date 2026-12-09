@@ -55,3 +55,13 @@ remarks, recotizar; cierra con 6AW + ER vía vista previa), listar/ver pedidos y
   y el MCP solo deja confirmar el cierre ER.
 - Límite diario: `ASSISTANT_DAILY_LIMIT` (100 por defecto). En el registro de auditoría no se guarda el texto.
 - "sí"/"no" sin citar van a la lista negra solo si la pregunta es más nueva que la última respuesta del asistente.
+
+## Audios (Whisper, sin Claude)
+
+- El gateway baja cada nota de voz en vivo y la manda al Worker (`POST /transcribe`, firmado con BRIDGE_SECRET).
+- El Worker transcribe con Whisper (`@cf/openai/whisper-large-v3-turbo`, Workers AI) solo si el chat se va a
+  procesar: nunca lista negra, grupos no incluidos ni en pausa. Límite diario: `TRANSCRIBE_DAILY_LIMIT` (300).
+- La transcripción entra a la conversación como `[audio, transcripción] …` y la usan el clasificador y la cotización.
+- En "Pedidos NB": audio reenviado → responde solo con la transcripción; audio grabado por Facundo → transcripción
+  y además lo atiende el asistente como una instrucción.
+- El audio no se guarda y el texto no va a los logs (la auditoría guarda solo tamaño y largo).

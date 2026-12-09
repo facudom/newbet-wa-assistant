@@ -44,6 +44,10 @@ export interface InboundMessage {
   quotedId?: string;
   /** Texto del mensaje citado (recortado), si viene en el contexto. */
   quotedText?: string;
+  /** Reenviado (no escrito/grabado por quien lo manda). */
+  forwarded?: boolean;
+  /** En audios: el texto es la transcripción (Whisper), no algo escrito. */
+  transcribed?: boolean;
   /** "notify" = en vivo; "append" = recuperado al reconectar / sincronización. */
   source: "notify" | "append";
 }
@@ -95,6 +99,8 @@ export function isInboundMessage(m: unknown): m is InboundMessage {
     optStr(m.text, MAX_TEXT) &&
     optStr(m.quotedId, 128) &&
     optStr(m.quotedText, 2_000) &&
+    (m.forwarded === undefined || typeof m.forwarded === "boolean") &&
+    (m.transcribed === undefined || typeof m.transcribed === "boolean") &&
     (m.source === "notify" || m.source === "append")
   );
 }
@@ -201,3 +207,9 @@ export function sameJid(a: string | undefined, b: string | undefined): boolean {
   };
   return norm(a) === norm(b);
 }
+
+/** Pedido de transcripción gateway → Worker (POST /transcribe, audio en el cuerpo). */
+export const TRANSCRIBE_META_HEADER = "x-wa-meta";
+export type TranscribeMeta = Pick<InboundMessage, "chatJid" | "chatJidAlt" | "isGroup" | "senderJid" | "senderJidAlt" | "fromMe" | "kind" | "source">;
+/** Máximo de audio que se transcribe (bytes): ~15 minutos de nota de voz. */
+export const MAX_AUDIO_BYTES = 8 * 1024 * 1024;

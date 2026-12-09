@@ -105,7 +105,7 @@ export function normalizeMessage(msg: WAMessage, source: "notify" | "append", ct
       break;
   }
 
-  const contextInfo = (c[type]?.contextInfo ?? undefined) as { stanzaId?: string; quotedMessage?: Record<string, any> } | undefined;
+  const contextInfo = (c[type]?.contextInfo ?? undefined) as { stanzaId?: string; quotedMessage?: Record<string, any>; isForwarded?: boolean } | undefined;
   if (contextInfo?.stanzaId) {
     quotedId = contextInfo.stanzaId;
     const q = contextInfo.quotedMessage;
@@ -129,6 +129,7 @@ export function normalizeMessage(msg: WAMessage, source: "notify" | "append", ct
     ...(text ? { text: clip(text, MAX_TEXT) } : {}),
     ...(quotedId ? { quotedId } : {}),
     ...(quotedText ? { quotedText } : {}),
+    ...(contextInfo?.isForwarded ? { forwarded: true } : {}),
     source,
   };
 }

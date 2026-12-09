@@ -3,6 +3,7 @@
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   type WAMessage,
   type WAMessageKey,
@@ -18,12 +19,15 @@ import type { GatewayConfig } from "./config.js";
 import { maskJid } from "./logger.js";
 import { normalizeMessage } from "./normalize.js";
 import { checkSend, type SendCommand } from "./send-policy.js";
+import type { Transcriber } from "./transcribe.js";
 
 export interface WhatsAppEvents {
   onStatus: (status: GatewayStatus, detail?: string) => void;
   onMessage: (msg: InboundMessage) => Promise<void>;
   onSent: (cmdId: string, waMessageId: string) => void;
   onSendFailed: (cmdId: string, reason: string) => void;
+  /** Transcribe notas de voz (si no está, los audios llegan sin texto). */
+  transcribe?: Transcriber;
 }
 
 export class WhatsApp {
@@ -165,10 +169,38 @@ export class WhatsApp {
       const ageH = (Date.now() / 1000 - msg.timestamp) / 3600;
       if (ageH > this.cfg.recoveryWindowHours) return;
     }
+    // Audios en vivo: se transcriben antes de mandarlos (el Worker decide si corresponde).
+    if (msg.kind === "audio" && type === "notify" && this.events.transcribe) await this.addTranscript(m, msg);
     try {
       await this.events.onMessage(msg);
     } catch (err) {
       this.logger.error({ err: String(err), id: msg.id }, "whatsapp: no se pudo encolar el mensaje");
+    }
+  }
+
+  private async addTranscript(raw: WAMessage, msg: InboundMessage): Promise<void> {
+    try {
+      const audio = raw.message?.audioMessage ?? raw.message?.ephemeralMessage?.message?.audioMessage ?? raw.message?.viewOnceMessageV2?.message?.audioMessage;
+      if (Number(audio?.fileLength ?? 0) > 8 * 1024 * 1024) return;
+      const buf = (await downloadMediaMessage(raw, "buffer", {})) as Buffer;
+      const meta = {
+        chatJid: msg.chatJid,
+        ...(msg.chatJidAlt ? { chatJidAlt: msg.chatJidAlt } : {}),
+        isGroup: msg.isGroup,
+        senderJid: msg.senderJid,
+        ...(msg.senderJidAlt ? { senderJidAlt: msg.senderJidAlt } : {}),
+        fromMe: msg.fromMe,
+        kind: msg.kind,
+        source: msg.source,
+      };
+      const text = await this.events.transcribe!(new Uint8Array(buf), audio?.mimetype ?? "audio/ogg", meta);
+      if (text) {
+        msg.text = text.slice(0, 20_000);
+        msg.transcribed = true;
+      }
+    } catch (err) {
+      // Sin el texto: el audio llega igual, como "[audio]".
+      this.logger.warn({ err: String(err).slice(0, 200), id: msg.id }, "whatsapp: no se pudo transcribir un audio");
     }
   }
 

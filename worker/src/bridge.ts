@@ -8,7 +8,7 @@
 // - El ÚNICO destino posible es PRIVATE_GROUP_JID de la configuración del Worker.
 
 import { DurableObject } from "cloudflare:workers";
-import { HEARTBEAT, HEARTBEAT_ACK, parseGatewayFrame, type GatewayStatus, type InboundMessage, type WorkerFrame } from "../../shared/protocol";
+import { HEARTBEAT, HEARTBEAT_ACK, parseGatewayFrame, type GatewayStatus, type InboundMessage, type TranscribeMeta, type WorkerFrame } from "../../shared/protocol";
 import { canonicalChatJid, chatStub, list, type Env } from "./env";
 import { quotesStub } from "./quote/runner";
 import { routeMessage, type Route } from "./routing";
@@ -219,16 +219,13 @@ export class WaBridge extends DurableObject<Env> {
     }
   }
 
-  private async classifyAndLog(
-    m: InboundMessage,
-    handler: InboundHandler | undefined,
-    now: number,
-  ): Promise<Route | "excluded" | "paused" | "group_skipped"> {
-    let route: Route | "excluded" | "paused" | "group_skipped" = routeMessage(m, {
+  /** Ruta de un mensaje: la de routing.ts más lista negra, grupos no incluidos y pausa. */
+  private async decideRoute(m: TranscribeMeta): Promise<{ route: Route | "excluded" | "paused" | "group_skipped"; hash: string }> {
+    let route: Route | "excluded" | "paused" | "group_skipped" = routeMessage(m as InboundMessage, {
       privateGroupJid: this.env.PRIVATE_GROUP_JID ?? "",
       ownerJids: this.ownerJids(),
     });
-    const hash = await chatHash(this.env.HASH_KEY, canonicalChatJid(m));
+    const hash = await chatHash(this.env.HASH_KEY, canonicalChatJid(m as InboundMessage));
     if (route === "candidate" || route === "own_context") {
       const excluded = await this.env.DB.prepare("SELECT 1 FROM exclusions WHERE chat_hash = ?").bind(hash).first();
       if (excluded) route = "excluded";
@@ -239,6 +236,27 @@ export class WaBridge extends DurableObject<Env> {
     }
     // La pausa frena todo salvo tus instrucciones (para poder reanudar desde el grupo).
     if (this.isPaused() && route !== "owner_command") route = "paused";
+    return { route, hash };
+  }
+
+  /** ¿Se transcribe este audio? Solo si el mensaje se va a procesar (nunca lista negra, grupos ajenos ni pausa). */
+  async transcribeAllowed(meta: TranscribeMeta): Promise<"ok" | "skipped" | "limit"> {
+    const { route } = await this.decideRoute(meta);
+    if (route !== "candidate" && route !== "own_context" && route !== "owner_command") return "skipped";
+    const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+    const key = `transcribed:${day}`;
+    const used = Number(this.getState(key) ?? 0);
+    if (used >= (Number(this.env.TRANSCRIBE_DAILY_LIMIT ?? 300) || 300)) return "limit";
+    this.setState(key, String(used + 1));
+    return "ok";
+  }
+
+  private async classifyAndLog(
+    m: InboundMessage,
+    handler: InboundHandler | undefined,
+    now: number,
+  ): Promise<Route | "excluded" | "paused" | "group_skipped"> {
+    const { route, hash } = await this.decideRoute(m);
 
     await this.env.DB.prepare(
       "INSERT OR IGNORE INTO inbound_log (message_id, chat_hash, is_group, from_me, kind, route, source, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -268,6 +286,17 @@ export class WaBridge extends DurableObject<Env> {
    * (Claude con Sabre), que entiende texto libre.
    */
   private async ownerCommand(m: InboundMessage): Promise<void> {
+    // Audios en el grupo: reenviados → solo la transcripción; grabados por vos → transcripción + asistente.
+    if (m.kind === "audio") {
+      const text = m.transcribed ? m.text?.trim() : undefined;
+      if (!text) {
+        await this.sendToPrivateGroup({ text: "🎤 No pude transcribir ese audio.", force: true }, "owner");
+        return;
+      }
+      await this.sendToPrivateGroup({ text: `🎤 *Transcripción:*\n${text}`, force: true }, "owner");
+      if (!m.forwarded) await this.askAssistant(m);
+      return;
+    }
     const cmd = (m.text ?? "")
       .trim()
       .toLowerCase()

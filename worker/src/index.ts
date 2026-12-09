@@ -13,7 +13,8 @@
 //        POST /admin/quote         {"request": 1, "instruction"?: string}  → cotizar un pedido
 //        GET  /admin/audit?limit=50
 
-import { AUTH_HEADER, verifyHandshake } from "../../shared/protocol";
+import { AUTH_HEADER, MAX_AUDIO_BYTES, TRANSCRIBE_META_HEADER, verifyHandshake, type TranscribeMeta } from "../../shared/protocol";
+import { transcribeAudio } from "./transcribe";
 import { bridgeStub, type Env } from "./env";
 import { verifyMediaUrl } from "./quote/image";
 import { quotesStub } from "./quote/runner";
@@ -120,6 +121,30 @@ export default {
         return new Response("Unauthorized", { status: 401 });
       }
       return bridgeStub(env).fetch(request);
+    }
+
+    // Notas de voz que manda el gateway: se transcriben solo si el chat corresponde (no lista negra, etc.).
+    if (url.pathname === "/transcribe" && request.method === "POST") {
+      if (!(await verifyHandshake(env.BRIDGE_SECRET, request.headers.get(AUTH_HEADER)))) return new Response("Unauthorized", { status: 401 });
+      let meta: TranscribeMeta;
+      try {
+        meta = JSON.parse(atob(request.headers.get(TRANSCRIBE_META_HEADER) ?? "")) as TranscribeMeta;
+        if (typeof meta.chatJid !== "string" || typeof meta.fromMe !== "boolean") throw new Error();
+      } catch {
+        return new Response("Bad request", { status: 400 });
+      }
+      const audio = new Uint8Array(await request.arrayBuffer());
+      if (!audio.byteLength || audio.byteLength > MAX_AUDIO_BYTES) return json({ skipped: "size" });
+      const allowed = await bridgeStub(env).transcribeAllowed(meta);
+      if (allowed !== "ok") return json({ skipped: allowed });
+      try {
+        const text = await transcribeAudio(env, audio);
+        await audit(env.DB, "system", "transcribed", { bytes: audio.byteLength, chars: text.length });
+        return json({ text });
+      } catch (err) {
+        await audit(env.DB, "system", "transcribe_error", { error: String(err).slice(0, 200) });
+        return json({ skipped: "error" }, 502);
+      }
     }
 
     if (url.pathname.startsWith("/admin/")) return admin(request, env, url.pathname);

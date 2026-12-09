@@ -36,6 +36,7 @@ export type BatchOutcome =
   | { status: "classified"; category: string; requestId?: number };
 
 function describe(m: InboundMessage): string {
+  if (m.kind === "audio" && m.transcribed && m.text?.trim()) return `[audio${m.forwarded ? " reenviado" : ""}, transcripción] ${m.text.trim()}`;
   const body = m.text?.trim() || `[${m.kind === "image" ? "imagen" : m.kind === "audio" ? "audio" : m.kind === "document" ? "documento" : m.kind}]`;
   const quoted = m.quotedText?.trim() ? ` (respondiendo a: "${m.quotedText.trim().slice(0, 300)}")` : "";
   return body + quoted;
