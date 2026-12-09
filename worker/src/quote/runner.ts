@@ -335,7 +335,7 @@ export class QuoteRunner extends DurableObject<Env> {
   private async runAssistantAgent(input: AssistantInput, actions: OwnerActions): Promise<AssistantResult> {
     if (!this.env.ANTHROPIC_API_KEY) throw new Error("falta ANTHROPIC_API_KEY");
     return runAssistant(
-      { client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 5 * 60_000 }), sabre: quoteOverrides.sabre ?? this.sabreTools(), actions },
+      { client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 5 * 60_000 }), sabre: quoteOverrides.sabre ?? this.sabreTools(), actions, ...(this.env.ASSISTANT_MODEL ? { model: this.env.ASSISTANT_MODEL } : {}) },
       input,
     );
   }
