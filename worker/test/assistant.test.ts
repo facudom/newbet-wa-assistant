@@ -121,6 +121,30 @@ describe("asistente del grupo", () => {
     expect(r.reply).toContain("CUGZKK");
   });
 
+  it("si se corta la conexión con Claude, avisa lo que ya quedó grabado", async () => {
+    let n = 0;
+    const flaky = new Anthropic({
+      apiKey: "x",
+      maxRetries: 0,
+      fetch: (async (_u: unknown, init?: RequestInit) => {
+        n++;
+        if (n > 3) throw new TypeError("network down");
+        const content = [
+          [tool("t1", "sabre_crear_reserva", { pasajeros: [{ apellido: "PEREZ", nombre: "JUAN" }] })],
+          [tool("t2", "sabre_confirmar", { codigo: "abc123" })],
+          [tool("t3", "sabre_disponibilidad", {})],
+        ][n - 1];
+        const body = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ id: "m", type: "message", role: "assistant", model: body.model, content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
+      }) as typeof fetch,
+    });
+    const sabre = fakeSabre();
+    const r = await runAssistant({ client: flaky, sabre, actions }, INPUT);
+    expect(r.interrupted).toBe(true);
+    expect(r.reply).toContain("XYZABC");
+    expect(sabre.calls.at(-1)!.name).toBe("sabre_ignorar");
+  });
+
   it("parte los mensajes largos", () => {
     const parts = splitMessage(`${"a".repeat(3000)}\n\n${"b".repeat(3000)}`);
     expect(parts).toHaveLength(2);

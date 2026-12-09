@@ -154,7 +154,7 @@ describe("reservas", () => {
     };
     return base;
   }
-  const book = (id: string, pax: { apellido: string; nombre: string; titulo: string }[]) => tool(id, "reservar_opcion", { pasajeros: pax });
+  const book = (id: string, pax: { apellido: string; nombre: string; titulo?: string }[]) => tool(id, "reservar_opcion", { pasajeros: pax });
   const reg = (id: string) => tool(id, "registrar_opcion", { etiqueta: "AR", precio_por_adulto: 100, precio_con_valija: 130, moneda: "USD", equipaje_despachado: "sin valija", equipaje_de_mano: "", otros_precios: "", condiciones: "", notas_internas: "" });
   const withNames: QuoteInput = { ...INPUT, conversation: "cliente: Somos Delfina Mindlin y Juan Pérez", booking: { allowed: true, phone: "541152747500" } };
 
@@ -173,6 +173,8 @@ describe("reservas", () => {
     expect((bodies[0]!.tools as { name: string }[]).map((t) => t.name)).toContain("reservar_opcion");
     expect(sabre.calls.filter((c) => c.name === "sabre_crear_reserva")).toHaveLength(1);
     expect(sabre.calls.find((c) => c.name === "sabre_crear_reserva")!.args).toMatchObject({ telefono: "541152747500", tipo_telefono: "A" });
+    // Nunca con título (MR/MS), aunque Claude lo mande.
+    expect(JSON.stringify(sabre.calls.find((c) => c.name === "sabre_crear_reserva")!.args)).not.toMatch(/titulo|\bMS\b|\bMR\b/);
     expect(sabre.calls.find((c) => c.name === "sabre_confirmar")!.args).toEqual({ codigo: "C0DE01" });
     expect(r.options[0]!.booking).toEqual({ locator: "QWERTY", passengers: ["MINDLIN/DELFINA", "PEREZ/JUAN"] });
     expect(r.options[0]!.pricePerAdultWithBag).toBe(130);

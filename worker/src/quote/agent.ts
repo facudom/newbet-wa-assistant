@@ -208,17 +208,21 @@ const BOOK_TOOL: Anthropic.Beta.BetaTool = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["apellido", "nombre", "titulo"],
+          required: ["apellido", "nombre"],
           properties: {
             apellido: { type: "string" },
             nombre: { type: "string" },
-            titulo: { type: "string", description: "MR, MRS, MS, CHD o ''" },
           },
         },
       },
     },
   },
 };
+
+/** Saca un título pegado al final del nombre ("JUAN MR" → "JUAN"). */
+export function stripTitle(name: string): string {
+  return name.replace(/\s+(MR|MRS|MS|MISS|MSTR|CHD|INF|SR|SRA)\.?$/i, "").trim();
+}
 
 /** Sin acentos ni mayúsculas, para comparar nombres. */
 const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -387,8 +391,9 @@ async function book(
   if (airline && bookedAirlines.has(airline)) {
     return { text: `Ya hay una reserva con ${option.segments[0]!.airline}: no se reservan dos opciones de la misma aerolínea.`, isError: true };
   }
-  const pax = (Array.isArray(input.pasajeros) ? input.pasajeros : []) as { apellido?: string; nombre?: string; titulo?: string }[];
-  const clean = pax.map((p) => ({ apellido: String(p.apellido ?? "").trim(), nombre: String(p.nombre ?? "").trim(), titulo: String(p.titulo ?? "").trim() }));
+  // Sin título (MR/MS): Facundo no los usa en las reservas.
+  const pax = (Array.isArray(input.pasajeros) ? input.pasajeros : []) as { apellido?: string; nombre?: string }[];
+  const clean = pax.map((p) => ({ apellido: String(p.apellido ?? "").trim(), nombre: stripTitle(String(p.nombre ?? "").trim()) }));
   if (!clean.length || clean.some((p) => p.apellido.length < 2 || p.nombre.length < 2)) {
     return { text: "Faltan nombres o apellidos completos: no se reserva.", isError: true };
   }
@@ -400,7 +405,7 @@ async function book(
     return { text: `Estos nombres no aparecen en la conversación: ${missing.map((p) => `${p.apellido}/${p.nombre}`).join(", ")}. No se reserva.`, isError: true };
   }
   const prep = await sabre.call("sabre_crear_reserva", {
-    pasajeros: clean.map((p) => ({ apellido: p.apellido, nombre: p.nombre, ...(p.titulo ? { titulo: p.titulo } : {}) })),
+    pasajeros: clean.map((p) => ({ apellido: p.apellido, nombre: p.nombre })),
     telefono: q.booking.phone,
     tipo_telefono: "A",
     guardar_cotizacion: true,

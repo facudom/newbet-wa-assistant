@@ -216,7 +216,7 @@ export class QuoteRunner extends DurableObject<Env> {
     const mcp = new McpClient(this.env.SABRE);
     return runQuote(
       {
-        client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 5 * 60_000 }),
+        client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 4, timeout: 5 * 60_000 }),
         sabre: { list: () => mcp.listTools(), call: (n, a) => mcp.callTool(n, a) },
       },
       input,
@@ -335,7 +335,7 @@ export class QuoteRunner extends DurableObject<Env> {
   private async runAssistantAgent(input: AssistantInput, actions: OwnerActions): Promise<AssistantResult> {
     if (!this.env.ANTHROPIC_API_KEY) throw new Error("falta ANTHROPIC_API_KEY");
     return runAssistant(
-      { client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 5 * 60_000 }), sabre: quoteOverrides.sabre ?? this.sabreTools(), actions, ...(this.env.ASSISTANT_MODEL ? { model: this.env.ASSISTANT_MODEL } : {}) },
+      { client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 4, timeout: 5 * 60_000 }), sabre: quoteOverrides.sabre ?? this.sabreTools(), actions, ...(this.env.ASSISTANT_MODEL ? { model: this.env.ASSISTANT_MODEL } : {}) },
       input,
     );
   }

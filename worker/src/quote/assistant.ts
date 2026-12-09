@@ -64,6 +64,8 @@ export interface AssistantResult {
   inputTokens: number;
   outputTokens: number;
   bookings: string[];
+  /** Se cortó la conexión con Claude a mitad de camino. */
+  interrupted?: boolean;
 }
 
 export const ASSISTANT_SYSTEM = `Sos el asistente de Facundo, agente de viajes de New Bet (Buenos Aires). Hablás con él en su grupo privado de WhatsApp "Pedidos NB".
@@ -96,11 +98,11 @@ Cuándo reservar y cuándo solo cotizar:
 Qué podés hacer:
 - Consultar Sabre: disponibilidad, tarifas, vender para cotizar, cotizar, ver un PNR (sabre_ver_pnr / *LOC), itinerarios, comandos por terminal.
 - Crear reservas NUEVAS cuando Facundo lo pide: vendé los vuelos desde la disponibilidad, sabre_cotizar, y sabre_crear_reserva con los nombres que él escribió
-  (teléfono de la agencia ${"${PHONE}"}, tipo "A", guardar_cotizacion true). Eso devuelve una vista previa con un código: llamá a sabre_confirmar con ese código. Pasale el localizador.
+  (solo apellido y nombre, SIN título: nunca MR, MRS, MS ni CHD; teléfono de la agencia ${"${PHONE}"}, tipo "A", guardar_cotizacion true). Eso devuelve una vista previa con un código: llamá a sabre_confirmar con ese código. Pasale el localizador.
 - MODIFICAR reservas existentes cuando Facundo lo pide (cambiar un vuelo, corregir un nombre, agregar teléfono, mail, SSR, remarks, recotizar y guardar la tarifa):
   1. Abrí la reserva por terminal (sabre_comando "*LOC") y mirala.
   2. Hacé los cambios por terminal, un comando por vez: vender el vuelo nuevo desde la disponibilidad (1… y 01Y1), cancelar el segmento viejo (X2),
-     corregir nombre (-…), teléfono (9…), remarks (5…), SSR (3…), recotizar (WP…) y guardar (WPRQ…) si cambió el itinerario. Revisá cada respuesta.
+     corregir nombre (-APELLIDO/NOMBRE, sin MR/MS al final), teléfono (9…), remarks (5…), SSR (3…), recotizar (WP…) y guardar (WPRQ…) si cambió el itinerario. Revisá cada respuesta.
   3. Recibido de: sabre_comando "6AW".
   4. sabre_comando "ER" devuelve una vista previa con un código: llamá a sabre_confirmar con ese código y verificá en la respuesta que quedó guardado.
   5. Contale qué cambiaste y cómo quedó (localizador, vuelos, estados).
@@ -201,7 +203,9 @@ export async function runAssistant(
 
   try {
     for (let turn = 0; turn < MAX_STEPS; turn++) {
-      const response = await deps.client.beta.messages.create({
+      let response: Anthropic.Beta.BetaMessage;
+      try {
+        response = await deps.client.beta.messages.create({
         model: deps.model ?? ASSISTANT_MODEL,
         max_tokens: 8_000,
         betas: ["server-side-fallback-2026-07-01"],
@@ -212,6 +216,13 @@ export async function runAssistant(
         output_config: { effort: "high" },
         messages,
       });
+      } catch (err) {
+        // Se cortó la conexión con Claude a mitad de camino: no se pierde lo que ya se hizo en Sabre.
+        const done = result.bookings.length ? `\nLo que sí quedó grabado en Sabre: ${result.bookings.join(", ")}.` : "";
+        result.reply = `⚠️ Se cortó la conexión con Claude antes de terminar (${String(err).slice(0, 120)}).${done}\nRevisá en Sabre cómo quedó y, si hace falta, pedímelo de nuevo.`;
+        result.interrupted = true;
+        break;
+      }
       const u = response.usage;
       result.inputTokens += u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       result.outputTokens += u.output_tokens;
