@@ -11,6 +11,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { McpCallResult, McpTool } from "../sabre/mcp-client";
+import { WHATSAPP_STYLE } from "./style";
 
 export const QUOTE_MODEL = "claude-opus-5-5";
 const MAX_STEPS = 45;
@@ -142,13 +143,16 @@ Para menores o infantes podés cotizar con sabre_comando (WP con tipos de pasaje
 
 Al terminar, llamá a finalizar con:
 - resumen_interno: para Facundo. Qué buscaste, qué descartaste y por qué, clases y tarifas usadas, dudas. Puede tener datos técnicos.
-- borrador_cliente: el mensaje de WhatsApp para el cliente, en español rioplatense, cálido y breve, como lo escribiría un agente de viajes
-  argentino. Presentá las opciones numeradas (Opción 1, 2, 3) con aerolínea, si es directo o con escala, horarios de ida y vuelta,
-  equipaje incluido y precio final por persona en USD. En económica, mostrá los dos precios de cada opción: sin valija
-  despachada y con valija (si son iguales, aclará que ya incluye valija). Aclarar "tarifa sujeta a disponibilidad al momento de reservar".
-  Nada técnico: sin clases de reserva, sin códigos de tarifa, sin comandos, sin comisiones ni costos internos. Sin firmar.
-  Las imágenes de cada opción se mandan aparte: podés decir "te paso el detalle de cada opción".
-  Si dejaste alguna opción reservada, podés decir que le guardaste los lugares de esa opción (sin localizador ni plazos técnicos).
+- borrador_cliente: el mensaje de WhatsApp para el cliente, con el estilo de Facundo (abajo). Las imágenes con el detalle de
+  cada opción se mandan aparte, así que el texto es corto: saludo, una línea de contexto y una línea por opción con aerolínea,
+  directo o con escala, y precio por persona (en económica, sin valija y con valija: "Opcion 1: American directo USD780 sin valija / USD850 con valija";
+  si ya incluye valija, decilo). Cerrá con una pregunta concreta.
+  Nada técnico: sin clases de reserva, códigos de tarifa, comandos, comisiones ni costos internos.
+  Si dejaste alguna opción reservada, podés decir que le guardaste los lugares (sin localizador ni plazos técnicos).
+  Si faltan datos, el borrador es la pregunta corta para pedirlos.
+
+${WHATSAPP_STYLE}
+
 Usá como máximo unas ${MAX_STEPS - 5} llamadas a herramientas en total.`;
 
 const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
@@ -185,7 +189,13 @@ const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
       required: ["resumen_interno", "borrador_cliente", "faltantes"],
       properties: {
         resumen_interno: { type: "string" },
-        borrador_cliente: { type: "string" },
+        borrador_cliente: {
+          type: "string",
+          description:
+            "Mensaje de WhatsApp para el cliente con el estilo de Facundo: 1 a 3 líneas (más una línea por opción con precio), rioplatense con voseo, " +
+            "saludo breve con el nombre, precios con la moneda pegada (USD524.10) y qué incluyen, cierre con pregunta sin \"¿\" (\"Te sirve?\", \"Avanzamos?\"). " +
+            "Sin markdown, sin fórmulas formales, sin firma.",
+        },
         faltantes: { type: "array", items: { type: "string" }, description: "Datos que faltan para cotizar o reservar" },
       },
     },
