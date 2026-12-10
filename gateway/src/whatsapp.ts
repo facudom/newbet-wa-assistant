@@ -21,6 +21,8 @@ import { normalizeMessage } from "./normalize.js";
 import { checkSend, type SendCommand } from "./send-policy.js";
 import type { Transcriber } from "./transcribe.js";
 
+const AUDIO_DOWNLOAD_TIMEOUT_MS = 30_000;
+
 export interface WhatsAppEvents {
   onStatus: (status: GatewayStatus, detail?: string) => void;
   onMessage: (msg: InboundMessage) => Promise<void>;
@@ -182,7 +184,12 @@ export class WhatsApp {
     try {
       const audio = raw.message?.audioMessage ?? raw.message?.ephemeralMessage?.message?.audioMessage ?? raw.message?.viewOnceMessageV2?.message?.audioMessage;
       if (Number(audio?.fileLength ?? 0) > 8 * 1024 * 1024) return;
-      const buf = (await downloadMediaMessage(raw, "buffer", {})) as Buffer;
+      // Los mensajes se atienden de a uno: una descarga trabada no puede frenar a todos los que siguen.
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("descarga del audio: tiempo agotado")), AUDIO_DOWNLOAD_TIMEOUT_MS);
+      });
+      const buf = (await Promise.race([downloadMediaMessage(raw, "buffer", {}), timeout]).finally(() => clearTimeout(timer))) as Buffer;
       const meta = {
         chatJid: msg.chatJid,
         ...(msg.chatJidAlt ? { chatJidAlt: msg.chatJidAlt } : {}),
