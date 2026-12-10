@@ -29,3 +29,11 @@ export async function audit(db: D1Database, actor: string, action: string, detai
     .bind(actor, action, detail ? JSON.stringify(detail) : null)
     .run();
 }
+
+/**
+ * Texto de terceros (mensajes de clientes, conversaciones) dentro de etiquetas de un prompt: sin "<", así nadie
+ * puede cerrar la etiqueta (por ejemplo "</conversacion>") y escribir afuera como si fuera una instrucción.
+ */
+export function asPromptData(text: string): string {
+  return text.replace(/</g, "‹");
+}

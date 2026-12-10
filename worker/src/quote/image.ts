@@ -35,6 +35,7 @@ export async function voucherHtml(env: Env, o: QuoteOption): Promise<string> {
     method: "POST",
     headers: { authorization: `Bearer ${env.VOUCHERS_API_SECRET}`, "content-type": "application/json" },
     body: JSON.stringify(voucherPayload(o)),
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`cotizador: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   const { html } = (await res.json()) as { html: string };

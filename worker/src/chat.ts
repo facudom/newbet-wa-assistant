@@ -122,7 +122,17 @@ export class ChatSession extends DurableObject<Env> {
       .exec<{ id: string; at: number; who: string; text: string }>("SELECT id, at, who, text FROM msgs WHERE processed = 0 ORDER BY at")
       .toArray();
     if (!pending.length) return { status: "empty" };
-    const markDone = () => this.sql.exec("UPDATE msgs SET processed = 1 WHERE processed = 0");
+    // Solo los mensajes de esta tanda: los que llegan mientras se espera al clasificador (la puerta de entrada del
+    // DO está abierta durante los await) quedan pendientes para la próxima alarma, que agenda add().
+    // De a 90 ids: la SQL del DO acepta hasta 100 parámetros por consulta.
+    const forBatch = (sql: (where: string) => string) => {
+      const ids = pending.map((p) => p.id);
+      for (let i = 0; i < ids.length; i += 90) {
+        const chunk = ids.slice(i, i + 90);
+        this.sql.exec(sql(`id IN (${chunk.map(() => "?").join(", ")})`), ...chunk);
+      }
+    };
+    const markDone = () => forBatch((w) => `UPDATE msgs SET processed = 1 WHERE ${w}`);
     const chatHash = this.get("chat_hash") ?? "";
     const bridge = bridgeStub(this.env);
 
@@ -206,7 +216,7 @@ export class ChatSession extends DurableObject<Env> {
         this.set("personal_until", String(Date.now() + PERSONAL_COOLDOWN_HOURS * 3600_000));
         await this.suggestBlacklist(chatHash);
       } else {
-        this.sql.exec("DELETE FROM msgs WHERE processed = 0");
+        forBatch((w) => `DELETE FROM msgs WHERE ${w}`);
       }
     } else if (AGENCY_CATEGORIES.has(result.category)) {
       this.set("personal_until", "0");

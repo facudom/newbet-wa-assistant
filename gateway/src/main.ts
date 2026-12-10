@@ -54,8 +54,10 @@ async function main() {
       res.writeHead(404).end();
       return;
     }
-    const body = { whatsapp: wa.status, bridge: bridge.connected, outbox: await outbox.size() };
-    const ok = wa.status !== "logged_out";
+    // Un error leyendo la outbox no puede volverse un rechazo sin manejar (tumbaría el proceso).
+    const outboxSize = await outbox.size().catch(() => null);
+    const body = { whatsapp: wa.status, bridge: bridge.connected, outbox: outboxSize };
+    const ok = wa.status !== "logged_out" && outboxSize !== null;
     res.writeHead(ok ? 200 : 503, { "content-type": "application/json" }).end(JSON.stringify(body));
   });
   health.listen(cfg.healthPort, "127.0.0.1");
