@@ -7,7 +7,8 @@ import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AUTH_HEADER, signHandshake, type GatewayFrame, type InboundMessage, type WorkerFrame } from "../../shared/protocol";
 import { classifierOverride, type Classification } from "../src/classifier";
-import { crmOverride, splitName } from "../src/crm";
+import { SIMULATED_CRM_CHAT, SIMULATED_CRM_CLIENT, crmOverride, splitName } from "../src/crm";
+import { SIMULATED_CHAT } from "../src/bridge";
 import { chatStub } from "../src/env";
 import { runQuote, type QuoteInput, type SabreTools, type VoucherSegment } from "../src/quote/agent";
 import { quoteOverrides, quotesStub } from "../src/quote/runner";
@@ -142,6 +143,16 @@ describe("pedido de WhatsApp → CRM", () => {
     expect(third.requestId).not.toBe(first.requestId);
     expect(crm.calls[2]!.args).toMatchObject({ chat_id: jid, primer_mensaje_id: m9.id, destino: "CUN" });
     expect((await row(third.requestId))!.crm_ref).toBe("ref-2");
+  });
+
+  it("simular: el cliente de prueba entra al CRM con datos fijos", async () => {
+    expect(SIMULATED_CRM_CHAT).toBe(SIMULATED_CHAT);
+    const crm = fakeCrm();
+    classifierOverride.fn = async () => ({ result: classification(), inputTokens: 1, outputTokens: 1 });
+    const gw = await connectGateway();
+    await gw.deliver(msg({ chatJid: SIMULATED_CHAT, senderJid: SIMULATED_CHAT, senderName: "🧪 Cliente de prueba" }));
+    await (await chatOf(SIMULATED_CHAT)).processBatch();
+    expect(crm.calls[0]!.args).toMatchObject({ chat_id: SIMULATED_CHAT, cliente: SIMULATED_CRM_CLIENT });
   });
 
   it("chat con LID: la clave usa el JID canónico (teléfono)", async () => {

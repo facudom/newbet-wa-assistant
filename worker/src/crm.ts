@@ -46,6 +46,11 @@ export function splitName(name: string | undefined): { nombre?: string; apellido
   return { nombre: parts.slice(0, -1).join(" ").slice(0, 80), apellido: parts[parts.length - 1]!.slice(0, 80) };
 }
 
+/** Chat ficticio de "simular" (mismo valor que SIMULATED_CHAT en bridge.ts). */
+export const SIMULATED_CRM_CHAT = "cliente-de-prueba@s.whatsapp.net";
+/** Cliente fijo con el que "simular" carga pedidos en el CRM (el chat ficticio no tiene teléfono). */
+export const SIMULATED_CRM_CLIENT = { nombre: "Cliente", apellido: "Prueba WhatsApp", email: "cliente-prueba-whatsapp@newbet.com.ar" };
+
 const isoDate = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : undefined);
 
 export async function registrarPedido(
@@ -59,7 +64,7 @@ export async function registrarPedido(
   const args: Record<string, unknown> = {
     chat_id: p.chatJid.slice(0, 100),
     primer_mensaje_id: p.primerMensajeId.slice(0, 90),
-    cliente: { ...splitName(p.clientName), ...(p.phone ? { telefono: p.phone } : {}) },
+    cliente: p.chatJid === SIMULATED_CRM_CHAT ? SIMULATED_CRM_CLIENT : { ...splitName(p.clientName), ...(p.phone ? { telefono: p.phone } : {}) },
     ...(t.destinations?.length ? { destino: t.destinations.join(", ").slice(0, 160) } : {}),
     ...(isoDate(t.depart_date) ? { desde: t.depart_date } : {}),
     ...(isoDate(t.return_date) ? { hasta: t.return_date } : {}),
