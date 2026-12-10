@@ -432,7 +432,7 @@ async function book(
   return { text: `Reserva creada${locator ? `: ${locator}` : ""}. Ahora sabre_ignorar.` };
 }
 
-function parseSegments(text: string): VoucherSegment[] | undefined {
+export function parseSegments(text: string): VoucherSegment[] | undefined {
   try {
     const parsed = JSON.parse(text) as { segments?: VoucherSegment[] };
     return Array.isArray(parsed.segments) && parsed.segments.length ? parsed.segments : undefined;

@@ -397,6 +397,15 @@ export class QuoteRunner extends DurableObject<Env> {
         await audit(db, "owner", "quote_request", { request: id, via: "asistente" });
         return `${requestCode(id)} quedó en cola de cotización (posición ${position}). El resultado llega al grupo aparte, cuando termines de contestar.`;
       },
+      sendItineraryImage: async (segments, caption) => {
+        const option: QuoteOption = { label: caption, segments, pricePerAdult: 0, currency: "USD", checkedBaggage: "" };
+        const [png] = await this.renderImages([option]);
+        if (!png || png instanceof Error) throw png ?? new Error("sin imagen");
+        const id = crypto.randomUUID();
+        this.sql.exec("INSERT INTO media (id, png, created_at) VALUES (?, ?, ?)", id, png, Date.now());
+        const sent = await bridgeStub(this.env).sendToPrivateGroup({ image: { url: await signedMediaUrl(this.env, id), caption: caption.slice(0, 200) }, force: true });
+        return sent.ok ? "Imagen enviada al grupo." : `No se pudo enviar la imagen: ${sent.error ?? "error"}`;
+      },
       newQuote: async (text) => {
         const body = text.slice(0, 500);
         const row = await db

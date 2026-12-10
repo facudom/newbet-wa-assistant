@@ -11,7 +11,7 @@
 // - Siempre termina con el área de trabajo limpia (sabre_ignorar).
 
 import Anthropic from "@anthropic-ai/sdk";
-import type { SabreTools } from "./agent";
+import { parseSegments, type SabreTools, type VoucherSegment } from "./agent";
 import type { McpTool } from "../sabre/mcp-client";
 import { asPromptData } from "../util";
 import { WHATSAPP_STYLE } from "./style";
@@ -45,6 +45,8 @@ export interface OwnerActions {
   quoteRequest(code: string, instruction?: string): Promise<string>;
   /** Pedido nuevo sin chat de cliente, cotizado con la instrucción. */
   newQuote(text: string): Promise<string>;
+  /** Manda al grupo la imagen del cotizador de vouchers con estos vuelos (sin precio). */
+  sendItineraryImage(segments: VoucherSegment[], caption: string): Promise<string>;
 }
 
 export interface AssistantTurn {
@@ -112,6 +114,8 @@ Qué podés hacer:
 - CANCELAR una reserva cuando Facundo lo pide: abrila (*LOC) para ver a nombre de quién está, sabre_cancelar_reserva con el localizador,
   y sabre_confirmar con el código de la vista previa. Verificá que quedó cancelada y contale (localizador, pasajeros, qué vuelos se cancelaron).
   Si el pedido es ambiguo (no sabés qué reserva es), preguntá antes.
+- Mandar la imagen del itinerario (cotizador de vouchers) al grupo con enviar_imagen: cada vez que cotizás opciones para un cliente,
+  o cuando Facundo pide la imagen de una reserva. Es solo vuelos y horarios, sin precio; el precio va en tu texto.
 - Ver los pedidos de clientes (listar_pedidos, ver_pedido) y mandar a cotizar uno completo con imágenes y borrador (cotizar_pedido), o crear un pedido nuevo desde su texto (nuevo_pedido).
   Usá cotizar_pedido / nuevo_pedido cuando quiere opciones armadas para mandarle a un cliente; para preguntas puntuales (horarios, precio, lugares, un PNR) resolvelo vos directo.
 
@@ -149,6 +153,23 @@ const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
       additionalProperties: false,
       required: ["codigo", "instruccion"],
       properties: { codigo: { type: "string" }, instruccion: { type: "string", description: "Indicaciones de Facundo, o ''" } },
+    },
+  },
+  {
+    name: "enviar_imagen",
+    description:
+      "Genera con el cotizador de vouchers la imagen de un itinerario (solo vuelos y horarios, sin precio) y la manda al grupo, lista para reenviar al cliente. " +
+      "Sin localizador: los vuelos vendidos ahora en el área de trabajo (llamala ANTES de sabre_ignorar). Con localizador: una reserva guardada. " +
+      "Una imagen por opción: si cotizás varias, vendé, cotizá y llamala para cada una antes de ignorar.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["localizador", "titulo"],
+      properties: {
+        localizador: { type: "string", description: "Localizador de una reserva guardada, o '' para el área de trabajo" },
+        titulo: { type: "string", description: "Pie de la imagen, ej. 'Opcion 1 · American directo'" },
+      },
     },
   },
   {
@@ -281,6 +302,13 @@ async function runTool(
         return { text: await deps.actions.quoteRequest(s("codigo"), s("instruccion") || undefined) };
       case "nuevo_pedido":
         return { text: await deps.actions.newQuote(s("texto")) };
+      case "enviar_imagen": {
+        const loc = s("localizador").toUpperCase();
+        const r = await deps.sabre.call("sabre_itinerario_datos", loc ? { localizador: loc } : {});
+        const segments = r.isError ? undefined : parseSegments(r.text);
+        if (!segments) return { text: `No pude leer los vuelos${loc ? ` de ${loc}` : " del área de trabajo"}: ${clip(r.text).slice(0, 500)}`, isError: true };
+        return { text: await deps.actions.sendItineraryImage(segments, s("titulo") || "Itinerario") };
+      }
     }
     if (!ASSISTANT_SABRE_TOOLS.has(call.name)) return { text: `La herramienta ${call.name} no está disponible.`, isError: true };
     if (call.name === "sabre_cancelar_reserva") {

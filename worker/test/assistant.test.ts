@@ -46,6 +46,7 @@ function fakeSabre(): SabreTools & { calls: { name: string; args: Record<string,
     call: async (name, args) => {
       calls.push({ name, args });
       if (name === "sabre_comando" && args.comando === "ER") return { text: "Vista previa: cerrar transacción\nCódigo de confirmación: er777", isError: false };
+      if (name === "sabre_itinerario_datos") return { text: JSON.stringify({ segments: [{ flightNumber: "AA 900", origin: { code: "EZE" }, destination: { code: "MIA" }, departureDate: "2026-12-20", departureTime: "21:35", arrivalDate: "2026-12-21", arrivalTime: "05:25" }] }), isError: false };
       if (name === "sabre_crear_reserva") return { text: "Vista previa…\nCódigo de confirmación: abc123", isError: false };
       if (name === "sabre_confirmar") return { text: "OK 0512 XYZABC", isError: false };
       return { text: `ok ${name}`, isError: false };
@@ -58,7 +59,9 @@ const actions: OwnerActions = {
   getRequest: async (c) => `detalle ${c}`,
   quoteRequest: async (c) => `${c} en cola`,
   newQuote: async () => "NB-0009 creado",
+  sendItineraryImage: async (segs, caption) => (images.push({ n: segs.length, caption }), "Imagen enviada al grupo."),
 };
+const images: { n: number; caption: string }[] = [];
 const INPUT: AssistantInput = { text: "qué vuelos hay a Miami el 20/12?", history: [], today: "2026-12-08", agencyPhone: "541100000000" };
 
 describe("asistente del grupo", () => {
@@ -143,6 +146,20 @@ describe("asistente del grupo", () => {
     expect(r.interrupted).toBe(true);
     expect(r.reply).toContain("XYZABC");
     expect(sabre.calls.at(-1)!.name).toBe("sabre_ignorar");
+  });
+
+  it("manda la imagen del itinerario del área de trabajo o de una reserva", async () => {
+    images.length = 0;
+    const { client, bodies } = scriptedClaude([
+      [tool("t1", "enviar_imagen", { localizador: "", titulo: "Opcion 1 · American directo" })],
+      [tool("t2", "enviar_imagen", { localizador: "abcdef", titulo: "Reserva ABCDEF" })],
+      [{ type: "text", text: "Te mandé las imágenes." }],
+    ]);
+    const sabre = fakeSabre();
+    await runAssistant({ client, sabre, actions }, INPUT);
+    expect((bodies[0]!.tools as { name: string }[]).map((t) => t.name)).toContain("enviar_imagen");
+    expect(sabre.calls.filter((c) => c.name === "sabre_itinerario_datos").map((c) => c.args)).toEqual([{}, { localizador: "ABCDEF" }]);
+    expect(images).toEqual([{ n: 1, caption: "Opcion 1 · American directo" }, { n: 1, caption: "Reserva ABCDEF" }]);
   });
 
   it("parte los mensajes largos", () => {
