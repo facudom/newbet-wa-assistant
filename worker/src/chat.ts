@@ -12,7 +12,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { InboundMessage } from "../../shared/protocol";
 import { AGENCY_CATEGORIES, CLASSIFIER_MODEL, getClassifier, type ChatLine, type Classification } from "./classifier";
-import { bridgeStub, type Env } from "./env";
+import { bridgeStub, canonicalChatJid, type Env } from "./env";
+import { crmEnabled, registrarPedido } from "./crm";
 import { phoneFromJid, requestCard, requestCode } from "./notify";
 import { isTrivial, looksTravelRelated, redactPii } from "./redact";
 import { quotesStub } from "./quote/runner";
@@ -80,6 +81,7 @@ export class ChatSession extends DurableObject<Env> {
   async add(input: ChatInbound): Promise<void> {
     const m = input.message;
     this.set("chat_hash", input.chatHash);
+    this.set("chat_jid", canonicalChatJid(m));
     this.set("is_group", m.isGroup ? "1" : "0");
     if (m.groupName) this.set("group_name", m.groupName);
     const phone = phoneFromJid(m.chatJid) ?? phoneFromJid(m.chatJidAlt);
@@ -156,13 +158,13 @@ export class ChatSession extends DurableObject<Env> {
     }
 
     const open = await this.env.DB.prepare(
-      `SELECT id, category, summary FROM requests
+      `SELECT id, category, summary, crm_first_msg FROM requests
        WHERE chat_hash = ? AND status NOT IN ('descartado', 'cerrado')
          AND updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)
        ORDER BY updated_at DESC LIMIT 1`,
     )
       .bind(chatHash, `-${OPEN_REQUEST_DAYS} days`)
-      .first<{ id: number; category: string; summary: string }>();
+      .first<{ id: number; category: string; summary: string; crm_first_msg: string | null }>();
 
     const pendingIds = new Set(pending.map((p) => p.id));
     const lines: ChatLine[] = this.sql
@@ -210,7 +212,7 @@ export class ChatSession extends DurableObject<Env> {
       }
     } else if (AGENCY_CATEGORIES.has(result.category)) {
       this.set("personal_until", "0");
-      requestId = await this.upsertRequest(chatHash, result, open ?? undefined);
+      requestId = await this.upsertRequest(chatHash, result, open ?? undefined, pending[0]!.id);
       markDone();
     } else {
       markDone();
@@ -254,6 +256,12 @@ export class ChatSession extends DurableObject<Env> {
     };
   }
 
+  /** Datos del chat para el CRM (no se guardan en D1). */
+  async crmIdentity(): Promise<{ chatJid?: string; clientName?: string; phone?: string; isGroup: boolean }> {
+    const [chatJid, clientName, phone] = [this.get("chat_jid"), this.get("client_name"), this.get("phone")];
+    return { ...(chatJid ? { chatJid } : {}), ...(clientName ? { clientName } : {}), ...(phone ? { phone } : {}), isGroup: this.get("is_group") === "1" };
+  }
+
   /** Borra todo lo guardado de este chat (al pasar a la lista negra). */
   async forget(): Promise<void> {
     await this.ctx.storage.deleteAlarm();
@@ -280,7 +288,12 @@ export class ChatSession extends DurableObject<Env> {
     return false;
   }
 
-  private async upsertRequest(chatHash: string, c: Classification, open?: { id: number; category: string; summary: string }): Promise<number> {
+  private async upsertRequest(
+    chatHash: string,
+    c: Classification,
+    open: { id: number; category: string; summary: string; crm_first_msg: string | null } | undefined,
+    firstPendingId: string,
+  ): Promise<number> {
     const continues = open && (c.relates_to_open_request || c.category !== "pedido_nuevo");
     const data = JSON.stringify({ trip: c.trip, missing_info: c.missing_info });
     const needsHuman = c.category === "requiere_humano" ? 1 : 0;
@@ -303,6 +316,29 @@ export class ChatSession extends DurableObject<Env> {
       id = row!.id;
     }
     await audit(this.env.DB, "system", continues ? "request_update" : "request_new", { request: requestCode(id), category: c.category });
+
+    // CRM: un pedido nuevo abre su negocio con la clave chat + primer mensaje de ese pedido; lo que
+    // continúa un pedido ya cargado completa el mismo negocio (misma clave). Antes de encolar la cotización,
+    // para que la referencia viaje con el pedido. Si el CRM falla, el pedido sigue igual.
+    const crmKey = continues ? open?.crm_first_msg : c.category === "pedido_nuevo" ? firstPendingId : undefined;
+    const chatJid = this.get("chat_jid");
+    if (crmKey && chatJid && crmEnabled(this.env) && this.get("is_group") !== "1") {
+      try {
+        const phone = this.get("phone");
+        const r = await registrarPedido(this.env, { chatJid, primerMensajeId: crmKey, clientName: this.get("client_name"), ...(phone ? { phone } : {}), c, continuation: Boolean(continues) });
+        await this.env.DB.prepare(
+          "UPDATE requests SET crm_first_msg = ?, crm_ref = COALESCE(?, crm_ref), crm_code = COALESCE(?, crm_code), crm_status = ?, crm_error = ? WHERE id = ?",
+        )
+          .bind(crmKey, r.referencia ?? null, r.codigo ?? null, r.estado, r.error ?? null, id)
+          .run();
+        await audit(this.env.DB, "system", "crm_pedido", { request: requestCode(id), estado: r.estado, ...(r.error ? { error: r.error } : {}) });
+      } catch (err) {
+        await this.env.DB.prepare("UPDATE requests SET crm_first_msg = ?, crm_status = 'error', crm_error = ? WHERE id = ?")
+          .bind(crmKey, String(err).slice(0, 300), id)
+          .run();
+        await audit(this.env.DB, "system", "crm_pedido", { request: requestCode(id), estado: "error", error: String(err).slice(0, 200) });
+      }
+    }
 
     const phone = this.get("phone");
     const groupName = this.get("is_group") === "1" ? this.get("group_name") : undefined;

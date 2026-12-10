@@ -15,6 +15,8 @@ import { requestCode } from "../notify";
 import { McpClient } from "../sabre/mcp-client";
 import { SIMULATED_CHAT } from "../bridge";
 import { audit, chatHash } from "../util";
+import { crmEnabled, registrarPedido } from "../crm";
+import type { Classification } from "../classifier";
 import { runQuote, type QuoteInput, type QuoteOption, type QuoteResult, type SabreTools } from "./agent";
 import { availabilityArgs, parseAvailability, type AvailabilityQuery } from "./availability";
 import { runAssistant, type AssistantInput, type AssistantResult, type AssistantTurn, type OwnerActions } from "./assistant";
@@ -31,6 +33,12 @@ export const quoteOverrides: {
   sabre?: SabreTools;
   assistant?: (input: AssistantInput, actions: OwnerActions) => Promise<AssistantResult>;
 } = {};
+
+function crmLine(c: NonNullable<QuoteOption["crm"]>): string {
+  if (c.estado === "registrado") return `🗂️ CRM: registrada${c.importe ? ` (${c.moneda ?? ""} ${c.importe} total)` : ""}`;
+  if (c.estado === "pendiente") return "🗂️ CRM: pendiente (se reintenta solo)";
+  return `⚠️ CRM: no se registró${c.error ? ` · ${c.error}` : ""}`;
+}
 
 /** Cuánto recuerda el asistente del grupo (para seguir una charla). */
 const ASSISTANT_MEMORY_MS = 6 * 3600_000;
@@ -147,9 +155,9 @@ export class QuoteRunner extends DurableObject<Env> {
   private async quote(requestId: number, instruction?: string): Promise<QuoteOutcome> {
     const code = requestCode(requestId);
     const bridge = bridgeStub(this.env);
-    const req = await this.env.DB.prepare("SELECT chat_hash, status, client_name, summary, data FROM requests WHERE id = ?")
+    const req = await this.env.DB.prepare("SELECT chat_hash, status, client_name, summary, data, crm_first_msg, crm_ref FROM requests WHERE id = ?")
       .bind(requestId)
-      .first<{ chat_hash: string; status: string; client_name: string | null; summary: string; data: string | null }>();
+      .first<{ chat_hash: string; status: string; client_name: string | null; summary: string; data: string | null; crm_first_msg: string | null; crm_ref: string | null }>();
     if (!req || req.status === "descartado" || req.status === "cerrado") return "skipped";
 
     const day = todayAR();
@@ -160,6 +168,7 @@ export class QuoteRunner extends DurableObject<Env> {
 
     const data = (req.data ? JSON.parse(req.data) : {}) as { trip?: unknown; missing_info?: string[] };
     const convo = await chatStub(this.env, req.chat_hash).conversationForQuote();
+    const crmRef = req.crm_ref ?? (req.crm_first_msg ? await this.retryCrmPedido(requestId, req.chat_hash, req.crm_first_msg, req.summary, data) : undefined);
     const input: QuoteInput = {
       code,
       clientName: req.client_name ?? convo.clientName ?? "Cliente",
@@ -174,6 +183,7 @@ export class QuoteRunner extends DurableObject<Env> {
         allowed: this.env.AUTO_BOOK === "1" && req.chat_hash !== (await chatHash(this.env.HASH_KEY, SIMULATED_CHAT)),
         phone: this.env.AGENCY_PHONE ?? "541152747500",
       },
+      ...(crmRef ? { crmRef } : {}),
     };
 
     await bridge.sendToPrivateGroup({ text: `🔎 Cotizando *${code}* en Sabre (solo consulta)…${instruction ? `\n_Instrucción: ${instruction}_` : ""}` });
@@ -211,6 +221,30 @@ export class QuoteRunner extends DurableObject<Env> {
     return result.options.length ? "done" : "no_options";
   }
 
+  /** El pedido no llegó al CRM al clasificarlo (por ejemplo, el MCP no respondió): se intenta de nuevo con la misma clave. */
+  private async retryCrmPedido(
+    requestId: number,
+    hash: string,
+    firstMsg: string,
+    summary: string,
+    data: { trip?: unknown; missing_info?: string[] },
+  ): Promise<string | undefined> {
+    if (!crmEnabled(this.env)) return undefined;
+    try {
+      const who = await chatStub(this.env, hash).crmIdentity();
+      if (!who.chatJid || who.isGroup) return undefined;
+      const c = { summary, trip: data.trip ?? {}, missing_info: data.missing_info ?? [] } as unknown as Classification;
+      const r = await registrarPedido(this.env, { chatJid: who.chatJid, primerMensajeId: firstMsg, ...(who.clientName ? { clientName: who.clientName } : {}), ...(who.phone ? { phone: who.phone } : {}), c });
+      await this.env.DB.prepare("UPDATE requests SET crm_ref = COALESCE(?, crm_ref), crm_code = COALESCE(?, crm_code), crm_status = ?, crm_error = ? WHERE id = ?")
+        .bind(r.referencia ?? null, r.codigo ?? null, r.estado, r.error ?? null, requestId)
+        .run();
+      return r.referencia;
+    } catch (err) {
+      await audit(this.env.DB, "system", "crm_pedido", { request: requestCode(requestId), estado: "error", error: String(err).slice(0, 200) });
+      return undefined;
+    }
+  }
+
   private async runAgent(input: QuoteInput): Promise<QuoteResult> {
     if (!this.env.ANTHROPIC_API_KEY) throw new Error("falta ANTHROPIC_API_KEY");
     const mcp = new McpClient(this.env.SABRE);
@@ -241,7 +275,7 @@ export class QuoteRunner extends DurableObject<Env> {
           : "";
       lines.push(`${i + 1}. ${o.label} · ${formatPrice(sale, o.currency)} por adulto${net} (${o.checkedBaggage})${withBag}${o.internalNotes ? `\n   _${o.internalNotes}_` : ""}${
           o.booking ? `\n   🧾 Reservada${o.booking.locator ? ` *${o.booking.locator}*` : ` (revisá en Sabre: ${o.booking.raw ?? ""})`} · ${o.booking.passengers.join(", ")}` : ""
-        }`);
+        }${o.crm ? `\n   ${crmLine(o.crm)}` : ""}`);
     });
     if (r.internalSummary) lines.push("", r.internalSummary.slice(0, 2500));
     if (r.missingForQuote.length) lines.push("", `❓ Falta: ${r.missingForQuote.join(", ")}`);

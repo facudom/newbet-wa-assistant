@@ -17,6 +17,8 @@ export default defineConfig(async () => {
             HASH_KEY: "h".repeat(64),
             PRIVATE_GROUP_JID: "120363000000000001@g.us",
             AUTO_QUOTE: "0",
+            // Sin CRM real en las pruebas: test/apply-migrations.ts responde "no configurado" salvo que la prueba lo cambie.
+            CRM_ENABLED: "1",
             VOUCHERS_API_SECRET: "v".repeat(40),
           },
         },

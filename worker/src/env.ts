@@ -28,6 +28,11 @@ export interface Env {
   PRICE_MARKUP_PERCENT?: string;
   /** "1": deja reservada cada alternativa cuando hay nombres completos (sin emitir). */
   AUTO_BOOK?: string;
+  /**
+   * "1": carga los pedidos nuevos en el CRM de New Bet (vía el MCP de Sabre, que tiene la clave de WhatsApp)
+   * y registra en el negocio cada alternativa cotizada (clave de Sabre). Las claves no están acá.
+   */
+  CRM_ENABLED?: string;
   /** Máximo de mensajes libres por día que atiende el asistente del grupo (default 100). */
   ASSISTANT_DAILY_LIMIT?: string;
   /** Modelo del asistente del grupo (por defecto claude-opus-5-5). */

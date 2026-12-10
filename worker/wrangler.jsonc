@@ -49,7 +49,10 @@
     "AUTO_BOOK": "1",
     // Máximo de audios transcriptos por día (Whisper).
     "TRANSCRIBE_DAILY_LIMIT": "300",
-    "AGENCY_PHONE": "541152747500"
+    "AGENCY_PHONE": "541152747500",
+    // "1": carga los pedidos nuevos en el CRM de New Bet y registra cada alternativa cotizada (vía el MCP
+    // de Sabre, que tiene las claves). Ver docs/CRM.md.
+    "CRM_ENABLED": "0"
   },
   // OWNER_JIDS (opcional) se puede cargar en el panel; keep_vars evita que un deploy lo borre.
   "keep_vars": true

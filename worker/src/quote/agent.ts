@@ -11,6 +11,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { McpCallResult, McpTool } from "../sabre/mcp-client";
+import { parseCrm } from "../crm";
 
 export const QUOTE_MODEL = "claude-opus-5-5";
 const MAX_STEPS = 45;
@@ -69,6 +70,8 @@ export interface QuoteOption {
   fareNotes?: string;
   internalNotes?: string;
   booking?: BookingResult;
+  /** Registro de la alternativa en el negocio del CRM (si el pedido tiene referencia). */
+  crm?: { estado: string; opcion?: string; importe?: string; moneda?: string; error?: string };
 }
 
 export interface QuoteInput {
@@ -85,6 +88,11 @@ export interface QuoteInput {
   today: string;
   /** Si se puede dejar reservada cada alternativa (nunca para el cliente de prueba). */
   booking?: { allowed: boolean; phone: string };
+  /**
+   * Referencia del negocio en el CRM de ESTE pedido (la que devolvió crm_registrar_pedido). Sin ella
+   * (cotización manual sin pedido de origen) no se registra nada en el CRM.
+   */
+  crmRef?: string;
 }
 
 export interface BookingResult {
@@ -338,11 +346,20 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
             result.options.push(option);
             bookable = option;
             lastItinerary = undefined;
+            // Los vuelos siguen vendidos: el MCP verifica que la última cotización sea de ellos y la registra.
+            if (q.crmRef) option.crm = await registerInCrm(deps.sabre, { referencia: q.crmRef, fuente: "ultima_cotizacion" });
             out = { text: `Alternativa ${result.options.length} registrada. ${q.booking?.allowed ? "Si corresponde, reservar_opcion; si no, " : "Ahora "}sabre_ignorar.` };
           }
         } else if (call.name === "reservar_opcion") {
+          const booked = bookable;
           out = await book(deps.sabre, q, input, bookable, bookedAirlines);
-          if (!out.isError) bookable = undefined;
+          if (!out.isError) {
+            bookable = undefined;
+            // Misma opción (mismos vuelos), ahora con su PNR. Nunca se vuelve a reservar por el CRM.
+            if (q.crmRef && booked?.booking?.locator) {
+              booked.crm = await registerInCrm(deps.sabre, { referencia: q.crmRef, fuente: "reserva", localizador: booked.booking.locator });
+            }
+          }
         } else if (call.name === "finalizar") {
           result.internalSummary = String(input.resumen_interno ?? "");
           result.clientDraft = String(input.borrador_cliente ?? "");
@@ -419,6 +436,22 @@ async function book(
   option.booking = { passengers: clean.map((p) => `${p.apellido}/${p.nombre}`.toUpperCase()), ...(locator ? { locator } : { raw: done.text.slice(0, 300) }) };
   if (airline) bookedAirlines.add(airline);
   return { text: `Reserva creada${locator ? `: ${locator}` : ""}. Ahora sabre_ignorar.` };
+}
+
+/** Registra la alternativa en el CRM (lo hace el código, no el modelo). Un error no corta la cotización. */
+async function registerInCrm(sabre: SabreTools, args: Record<string, unknown>): Promise<NonNullable<QuoteOption["crm"]>> {
+  try {
+    const r = parseCrm(await sabre.call("crm_registrar_cotizacion", args));
+    return {
+      estado: r.estado,
+      ...(typeof r.opcion === "string" ? { opcion: r.opcion } : {}),
+      ...(typeof r.importe === "string" ? { importe: r.importe } : {}),
+      ...(typeof r.moneda === "string" ? { moneda: r.moneda } : {}),
+      ...(r.error ? { error: r.error } : {}),
+    };
+  } catch (err) {
+    return { estado: "error", error: String(err).slice(0, 200) };
+  }
 }
 
 function parseSegments(text: string): VoucherSegment[] | undefined {
