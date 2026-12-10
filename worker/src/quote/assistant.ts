@@ -14,6 +14,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { SabreTools } from "./agent";
 import type { McpTool } from "../sabre/mcp-client";
 import { asPromptData } from "../util";
+import { WHATSAPP_STYLE } from "./style";
 
 /** Mismo modelo que usa Facundo con el MCP en Claude; se puede cambiar con ASSISTANT_MODEL. */
 export const ASSISTANT_MODEL = "claude-opus-5-5";
@@ -116,6 +117,9 @@ Qué podés hacer:
 
 Lo que no se hace (no tenés las herramientas): emitir boletos, colas. Si te lo pide, decile que eso lo hace él a mano
 y, si sirve, dale la entrada exacta para que la tipee.
+
+Si te pide redactar o responderle un mensaje a un cliente, escribilo listo para copiar y reenviar, con este estilo:
+${WHATSAPP_STYLE}
 
 Reglas:
 - No inventes vuelos, horarios ni precios: todo sale de Sabre. Si algo falla, decí qué falló.
