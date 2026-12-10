@@ -175,6 +175,27 @@ describe("agrupación y clasificación", () => {
     expect((await (await chatOf(jid)).processBatch()).status).toBe("empty");
   });
 
+  it("un mensaje que llega mientras se clasifica queda para la próxima tanda", async () => {
+    const gw = await connectGateway();
+    const jid = "5491155550009@s.whatsapp.net";
+    let late: InboundMessage | undefined;
+    const calls: ClassifyInput[] = [];
+    classifierOverride.fn = async (input) => {
+      calls.push(input);
+      if (!late) {
+        late = msg({ chatJid: jid, senderJid: jid, text: "Somos 2 adultos, PEREZ JUAN y PEREZ ANA" });
+        await (await chatOf(jid)).add({ message: late, chatHash: await chatHash(env.HASH_KEY, jid), route: "candidate" });
+      }
+      return { result: classification({ category: "otro", summary: "Saludo" }), inputTokens: 1, outputTokens: 1 };
+    };
+    await deliver(gw, msg({ chatJid: jid, senderJid: jid, text: "Hola, una consulta" }));
+    expect((await (await chatOf(jid)).processBatch()).status).toBe("classified");
+    // El mensaje tardío no se marcó ni se borró: la próxima tanda lo clasifica.
+    expect((await (await chatOf(jid)).processBatch()).status).toBe("classified");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.lines.filter((l) => l.isNew).map((l) => l.text)).toEqual([expect.stringContaining("PEREZ")]);
+  });
+
   it("un seguimiento actualiza el mismo pedido", async () => {
     let next = classification();
     fakeClassifier(() => next);

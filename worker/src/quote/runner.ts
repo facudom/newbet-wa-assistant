@@ -14,7 +14,7 @@ import { bridgeStub, chatStub, type Env } from "../env";
 import { requestCode } from "../notify";
 import { McpClient } from "../sabre/mcp-client";
 import { SIMULATED_CHAT } from "../bridge";
-import { audit, chatHash } from "../util";
+import { asPromptData, audit, chatHash } from "../util";
 import { runQuote, type QuoteInput, type QuoteOption, type QuoteResult, type SabreTools } from "./agent";
 import { availabilityArgs, parseAvailability, type AvailabilityQuery } from "./availability";
 import { runAssistant, type AssistantInput, type AssistantResult, type AssistantTurn, type OwnerActions } from "./assistant";
@@ -104,6 +104,18 @@ export class QuoteRunner extends DurableObject<Env> {
 
   /** Procesa lo próximo: primero tus mensajes al asistente, después la cola de cotizaciones. Público para pruebas. */
   async processNext(): Promise<QuoteOutcome> {
+    // Una fila "en_curso" al empezar es de una corrida que se cortó (DO reiniciado, tope de tiempo de la alarma):
+    // no se reintenta sola (pudo haber reservado), se avisa para que no se pierda sin aviso.
+    const stale = this.sql.exec<{ request_id: number }>("SELECT request_id FROM queue WHERE status = 'en_curso'").toArray();
+    if (stale.length) {
+      this.sql.exec("DELETE FROM queue WHERE status = 'en_curso'");
+      for (const s of stale) {
+        await audit(this.env.DB, "system", "quote_interrupted", { request: requestCode(s.request_id) });
+        await bridgeStub(this.env).sendToPrivateGroup({
+          text: `⚠️ Se interrumpió la cotización de *${requestCode(s.request_id)}*. Si llegó a reservar, revisá Sabre; pedila de nuevo si hace falta.`,
+        });
+      }
+    }
     const ask = this.sql.exec<{ id: number; text: string; quoted: string | null }>("SELECT id, text, quoted FROM asks ORDER BY id LIMIT 1").toArray()[0];
     if (ask) {
       this.sql.exec("DELETE FROM asks WHERE id = ?", ask.id);
@@ -169,9 +181,13 @@ export class QuoteRunner extends DurableObject<Env> {
       conversation: convo.text || "(sin mensajes guardados)",
       ...(instruction ? { instruction } : {}),
       today: day,
-      // Reservas reales: solo con AUTO_BOOK y nunca para el cliente de prueba de "simular".
+      // Reservas reales: solo con AUTO_BOOK y nunca para el cliente de prueba de "simular". Un pedido que ya tiene
+      // reserva no vuelve a reservar solo al recotizarse (duplicados); con una instrucción de Facundo, sí.
       booking: {
-        allowed: this.env.AUTO_BOOK === "1" && req.chat_hash !== (await chatHash(this.env.HASH_KEY, SIMULATED_CHAT)),
+        allowed:
+          this.env.AUTO_BOOK === "1" &&
+          (req.status !== "reservado" || Boolean(instruction)) &&
+          req.chat_hash !== (await chatHash(this.env.HASH_KEY, SIMULATED_CHAT)),
         phone: this.env.AGENCY_PHONE ?? "541152747500",
       },
     };
@@ -370,7 +386,7 @@ export class QuoteRunner extends DurableObject<Env> {
           `Datos: ${req.data ?? "{}"}`,
           q ? `Última cotización (${q.created_at.slice(0, 16)}, ${q.status})${q.instruction ? ` con instrucción "${q.instruction}"` : ""}:\n${(q.internal_summary ?? "").slice(0, 2000)}\nAlternativas: ${(q.options ?? "[]").slice(0, 4000)}` : "Sin cotizaciones.",
           "<conversacion>",
-          convo.text || "(sin mensajes guardados)",
+          asPromptData(convo.text || "(sin mensajes guardados)"),
           "</conversacion>",
         ].join("\n");
       },
