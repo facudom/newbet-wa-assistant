@@ -11,6 +11,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { McpCallResult, McpTool } from "../sabre/mcp-client";
+import { asPromptData } from "../util";
 
 export const QUOTE_MODEL = "claude-opus-5-5";
 const MAX_STEPS = 45;
@@ -256,7 +257,7 @@ export function renderQuoteInput(q: QuoteInput): string {
     q.missingInfo.length ? `Faltantes detectados: ${q.missingInfo.join(", ")}` : "",
     q.instruction ? `Instrucción de Facundo para esta cotización (tiene prioridad): ${q.instruction}` : "",
     "<conversacion>",
-    q.conversation,
+    asPromptData(q.conversation),
     "</conversacion>",
     "Cotizá este pedido.",
   ]

@@ -9,6 +9,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import * as z from "zod/v4";
 import { redactPii } from "./redact";
+import { asPromptData } from "./util";
 
 export const CLASSIFIER_MODEL = "claude-sonnet-5-5";
 
@@ -121,7 +122,7 @@ Criterios:
 function render(input: ClassifyInput): string {
   const fmt = (s: number) =>
     new Date(s * 1000).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  const lines = input.lines.map((l) => `[${l.isNew ? "NUEVO" : "anterior"} ${fmt(l.at)}] ${l.who}: ${redactPii(l.text).slice(0, 2000)}`);
+  const lines = input.lines.map((l) => `[${l.isNew ? "NUEVO" : "anterior"} ${fmt(l.at)}] ${asPromptData(l.who)}: ${asPromptData(redactPii(l.text).slice(0, 2000))}`);
   const open = input.openRequest
     ? `Pedido abierto de este chat: ${input.openRequest.code} (${input.openRequest.category}): ${redactPii(input.openRequest.summary)}`
     : "Este chat no tiene pedidos abiertos.";

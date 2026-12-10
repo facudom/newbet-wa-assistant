@@ -13,6 +13,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { SabreTools } from "./agent";
 import type { McpTool } from "../sabre/mcp-client";
+import { asPromptData } from "../util";
 
 /** Mismo modelo que usa Facundo con el MCP en Claude; se puede cambiar con ASSISTANT_MODEL. */
 export const ASSISTANT_MODEL = "claude-opus-5-5";
@@ -165,7 +166,7 @@ function toolDef(t: McpTool): Anthropic.Beta.BetaTool {
 export function renderAssistantInput(i: AssistantInput): string {
   return [
     `Hoy es ${i.today}.`,
-    i.quotedText ? `<mensaje_citado>\n${i.quotedText}\n</mensaje_citado>` : "",
+    i.quotedText ? `<mensaje_citado>\n${asPromptData(i.quotedText)}\n</mensaje_citado>` : "",
     `Facundo: ${i.text}`,
   ]
     .filter(Boolean)
