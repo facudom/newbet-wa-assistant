@@ -8,6 +8,7 @@
 //   3. el borrador para el cliente, solo (para reenviar tal cual)
 
 import Anthropic from "@anthropic-ai/sdk";
+import { registerRequestInCrm, type CrmOverrides } from "../crm";
 import { DurableObject } from "cloudflare:workers";
 import { todayAR } from "../chat";
 import { bridgeStub, chatStub, type Env } from "../env";
@@ -397,8 +398,8 @@ export class QuoteRunner extends DurableObject<Env> {
       },
       getRequest: async (code) => {
         const id = idOf(code);
-        const req = await db.prepare("SELECT chat_hash, client_name, summary, status, data FROM requests WHERE id = ?").bind(id).first<{
-          chat_hash: string; client_name: string | null; summary: string; status: string; data: string | null;
+        const req = await db.prepare("SELECT chat_hash, client_name, summary, status, data, crm_ref, crm_status FROM requests WHERE id = ?").bind(id).first<{
+          chat_hash: string; client_name: string | null; summary: string; status: string; data: string | null; crm_ref: string | null; crm_status: string | null;
         }>();
         if (!req) return `No existe ${code}.`;
         const q = await db
@@ -410,11 +411,18 @@ export class QuoteRunner extends DurableObject<Env> {
           `${requestCode(id)} · ${req.client_name ?? "Cliente"} · estado ${req.status}`,
           `Resumen: ${req.summary}`,
           `Datos: ${req.data ?? "{}"}`,
+          req.crm_ref ? `CRM: referencia ${req.crm_ref} (${req.crm_status ?? "registrado"})` : "CRM: todavía no registrado (registrar_en_crm).",
           q ? `Última cotización (${q.created_at.slice(0, 16)}, ${q.status})${q.instruction ? ` con instrucción "${q.instruction}"` : ""}:\n${(q.internal_summary ?? "").slice(0, 2000)}\nAlternativas: ${(q.options ?? "[]").slice(0, 4000)}` : "Sin cotizaciones.",
           "<conversacion>",
           asPromptData(convo.text || "(sin mensajes guardados)"),
           "</conversacion>",
         ].join("\n");
+      },
+      registerInCrm: async (code, overrides) => {
+        const id = idOf(code);
+        if (!Number.isFinite(id)) return `Código inválido: ${code}.`;
+        await audit(db, "owner", "crm_request", { request: id, via: "asistente" });
+        return registerRequestInCrm(this.env, id, overrides as CrmOverrides, quoteOverrides.sabre ? (n, a) => quoteOverrides.sabre!.call(n, a) : undefined);
       },
       quoteRequest: async (code, instruction) => {
         const id = idOf(code);

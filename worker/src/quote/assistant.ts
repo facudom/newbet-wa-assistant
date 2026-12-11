@@ -23,7 +23,8 @@ const MAX_STEPS = 60;
 const MAX_TOOL_TEXT = 30_000;
 
 /** Herramientas del MCP que el asistente nunca recibe. Todo lo demás que exponga el MCP (perfil "asistente") está disponible. */
-export const ASSISTANT_BLOCKED_TOOLS: ReadonlySet<string> = new Set(["sabre_emitir", "sabre_cerrar_sesion"]);
+// crm_registrar_pedido lo reemplaza registrar_en_crm: el teléfono y el chat los pone el código, el modelo no los ve.
+export const ASSISTANT_BLOCKED_TOOLS: ReadonlySet<string> = new Set(["sabre_emitir", "sabre_cerrar_sesion", "crm_registrar_pedido"]);
 
 export function assistantToolAllowed(name: string): boolean {
   return !ASSISTANT_BLOCKED_TOOLS.has(name) && !name.startsWith("gmail_");
@@ -35,6 +36,8 @@ export interface OwnerActions {
   getRequest(code: string): Promise<string>;
   /** Cotización completa con imágenes y borrador (cola de cotizaciones). */
   quoteRequest(code: string, instruction?: string): Promise<string>;
+  /** Registra o actualiza el pedido en el CRM (teléfono y nombre del chat los pone el código). */
+  registerInCrm(code: string, overrides: Record<string, unknown>): Promise<string>;
   /** Pedido nuevo sin chat de cliente, cotizado con la instrucción. */
   newQuote(text: string): Promise<string>;
   /** Manda al grupo la imagen del cotizador de vouchers con estos vuelos (sin precio). */
@@ -115,6 +118,9 @@ Qué podés hacer:
 - Ver los pedidos de clientes (listar_pedidos, ver_pedido) y mandar a cotizar uno completo con imágenes y borrador (cotizar_pedido), o crear un pedido nuevo desde su texto (nuevo_pedido).
   Usá cotizar_pedido / nuevo_pedido cuando quiere opciones armadas para mandarle a un cliente; para preguntas puntuales (horarios, precio, lugares, un PNR) resolvelo vos directo.
 
+- CRM: registrar_en_crm con el código del pedido (el teléfono lo pone el sistema desde el chat; nunca digas que falta). Para cargar una opción cotizada,
+  crm_registrar_cotizacion con la referencia del pedido (la muestra ver_pedido o la devuelve registrar_en_crm), con los vuelos todavía en el área de trabajo.
+
 Lo que no se hace (no tenés las herramientas): emitir boletos, colas. Si te lo pide, decile que eso lo hace él a mano
 y, si sirve, dale la entrada exacta para que la tipee.
 
@@ -168,6 +174,26 @@ const LOCAL_TOOLS: Anthropic.Beta.BetaTool[] = [
       properties: {
         localizador: { type: "string", description: "Localizador de una reserva guardada, o '' para el área de trabajo" },
         titulo: { type: "string", description: "Pie de la imagen, ej. 'Opcion 1 · American directo'" },
+      },
+    },
+  },
+  {
+    name: "registrar_en_crm",
+    description:
+      "Registra (o actualiza) un pedido NB-xxxx en el CRM. El teléfono y el nombre del cliente los toma solo del chat de WhatsApp: NO los pidas ni digas que faltan. " +
+      "Pasá campos solo si Facundo te da datos distintos o que el chat no tiene (mail, pasajeros, otro nombre). Devuelve la referencia del CRM, que sirve para crm_registrar_cotizacion.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["codigo"],
+      properties: {
+        codigo: { type: "string", description: "NB-0012" },
+        nombre: { type: "string" },
+        apellido: { type: "string" },
+        telefono: { type: "string", description: "Solo si Facundo da otro número" },
+        email: { type: "string" },
+        pasajeros: { type: "array", items: { type: "object", properties: { nombre: { type: "string" }, apellido: { type: "string" } }, required: ["nombre", "apellido"] } },
+        resumen: { type: "string" },
       },
     },
   },
@@ -306,6 +332,10 @@ async function runTool(
         return { text: await deps.actions.getRequest(s("codigo")) };
       case "cotizar_pedido":
         return { text: await deps.actions.quoteRequest(s("codigo"), s("instruccion") || undefined) };
+      case "registrar_en_crm": {
+        const { codigo, ...rest } = input;
+        return { text: await deps.actions.registerInCrm(String(codigo ?? ""), rest) };
+      }
       case "nuevo_pedido":
         return { text: await deps.actions.newQuote(s("texto")) };
       case "enviar_imagen": {

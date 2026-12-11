@@ -59,6 +59,7 @@ const actions: OwnerActions = {
   getRequest: async (c) => `detalle ${c}`,
   quoteRequest: async (c) => `${c} en cola`,
   newQuote: async () => "NB-0009 creado",
+  registerInCrm: async (c) => `${c} registrado en el CRM. Referencia: crm-1`,
   sendItineraryImage: async (segs, caption) => (images.push({ n: segs.length, caption }), "Imagen enviada al grupo."),
 };
 const images: { n: number; caption: string }[] = [];

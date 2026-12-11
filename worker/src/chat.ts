@@ -14,6 +14,7 @@ import type { InboundMessage } from "../../shared/protocol";
 import { AGENCY_CATEGORIES, CLASSIFIER_MODEL, getClassifier, type ChatLine, type Classification } from "./classifier";
 import { bridgeStub, type Env } from "./env";
 import { phoneFromJid, requestCard, requestCode } from "./notify";
+import { registerRequestInCrm } from "./crm";
 import { isTrivial, looksTravelRelated, redactPii } from "./redact";
 import { quotesStub } from "./quote/runner";
 import { audit } from "./util";
@@ -249,6 +250,13 @@ export class ChatSession extends DurableObject<Env> {
     }
   }
 
+  /** Datos del contacto para el CRM (los pone el código; el modelo no los ve). */
+  async contact(): Promise<{ phone?: string; clientName?: string }> {
+    const phone = this.get("phone");
+    const clientName = this.get("is_group") === "1" ? undefined : this.get("client_name");
+    return { ...(phone ? { phone } : {}), ...(clientName ? { clientName } : {}) };
+  }
+
   /** Conversación reciente para cotizar (sin teléfonos ni documentos). */
   async conversationForQuote(maxLines = 25): Promise<{ text: string; clientName?: string }> {
     const rows = this.sql
@@ -327,6 +335,11 @@ export class ChatSession extends DurableObject<Env> {
     const sent = await bridgeStub(this.env).sendToPrivateGroup({ text });
     if (sent.ok && sent.cmdId) {
       await this.env.DB.prepare("INSERT OR IGNORE INTO request_notifications (cmd_id, request_id) VALUES (?, ?)").bind(sent.cmdId, id).run();
+    }
+    // Pedido al CRM con el teléfono del chat (si CRM_AUTO=1). Si falla, no frena el resto.
+    if (this.env.CRM_AUTO === "1" && c.category !== "requiere_humano") {
+      const msg = await registerRequestInCrm(this.env, id).catch((err) => `No se pudo registrar ${requestCode(id)} en el CRM: ${String(err).slice(0, 200)}`);
+      if (msg.startsWith("No se pudo")) await bridgeStub(this.env).sendToPrivateGroup({ text: `⚠️ ${msg}` });
     }
     // Cotización automática de pedidos nuevos con destino y fecha (AUTO_QUOTE=1).
     if (!continues && c.category === "pedido_nuevo" && c.trip.destinations.length && c.trip.depart_date && this.env.AUTO_QUOTE === "1") {

@@ -30,6 +30,8 @@ export interface Env {
   AUTO_BOOK?: string;
   /** Máximo de mensajes libres por día que atiende el asistente del grupo (default 100). */
   ASSISTANT_DAILY_LIMIT?: string;
+  /** "1": cada pedido nuevo o actualizado de WhatsApp se registra solo en el CRM. */
+  CRM_AUTO?: string;
   /** Modelo del asistente del grupo (por defecto claude-opus-5-5). */
   ASSISTANT_MODEL?: string;
   /** Teléfono de la agencia para el campo de contacto de la reserva (solo números). */

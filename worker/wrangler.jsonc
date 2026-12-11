@@ -43,6 +43,8 @@
     "PUBLIC_URL": "https://newbet-wa-assistant.facud7.workers.dev",
     "VOUCHERS_URL": "https://vouchers.newbet.com.ar",
     "AUTO_QUOTE": "1",
+    // Cada pedido de WhatsApp (nuevo o actualizado) se registra solo en el CRM, con el teléfono del chat.
+    "CRM_AUTO": "1",
     "QUOTE_DAILY_LIMIT": "20",
     "PRICE_MARKUP_PERCENT": "0",
     // Deja reservada (sin emitir) una alternativa por aerolínea cuando el cliente pasó los nombres completos.
