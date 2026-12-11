@@ -34,6 +34,8 @@ export const QUOTE_TOOLS: ReadonlySet<string> = new Set([
 export interface SabreTools {
   list(): Promise<McpTool[]>;
   call(name: string, args: Record<string, unknown>): Promise<McpCallResult>;
+  /** Instrucciones del servidor MCP (las mismas que recibe Claude). */
+  instructions?(): Promise<string>;
 }
 
 /** Vuelo en el formato del cotizador de vouchers (lo devuelve sabre_itinerario_datos). */
@@ -299,6 +301,8 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
   let bookable: QuoteOption | undefined;
   const bookedAirlines = new Set<string>();
   let finished = false;
+  // El asistente del grupo puede haber dejado algo en el área de trabajo (comparten la sesión del bot): se arranca vacía.
+  await deps.sabre.call("sabre_ignorar", {}).catch(() => undefined);
 
   try {
     for (let turn = 0; turn < MAX_STEPS && !finished; turn++) {

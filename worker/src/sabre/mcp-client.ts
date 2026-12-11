@@ -19,6 +19,7 @@ export class McpClient {
   private nextId = 1;
   private sessionId?: string;
   private initialized = false;
+  private serverInstructions = "";
 
   constructor(
     private readonly fetcher: { fetch: typeof fetch },
@@ -49,14 +50,20 @@ export class McpClient {
 
   async init(): Promise<void> {
     if (this.initialized) return;
-    await this.rpc("initialize", {
+    const init = await this.rpc<{ instructions?: string }>("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: "newbet-wa-assistant", version: "1.0" },
     });
     // Notificación (sin id): no espera respuesta útil.
     await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }).then((r) => r.body?.cancel());
+    this.serverInstructions = init?.instructions ?? "";
     this.initialized = true;
+  }
+
+  async instructions(): Promise<string> {
+    await this.init();
+    return this.serverInstructions;
   }
 
   async listTools(): Promise<McpTool[]> {

@@ -17,7 +17,7 @@ import { SIMULATED_CHAT } from "../bridge";
 import { asPromptData, audit, chatHash } from "../util";
 import { runQuote, type QuoteInput, type QuoteOption, type QuoteResult, type SabreTools } from "./agent";
 import { availabilityArgs, parseAvailability, type AvailabilityQuery } from "./availability";
-import { runAssistant, type AssistantInput, type AssistantResult, type AssistantTurn, type OwnerActions } from "./assistant";
+import { runAssistant, shrinkExchange, type AssistantInput, type AssistantResult, type AssistantTurn, type OwnerActions } from "./assistant";
 import { formatPrice, salePrice, screenshots, signedMediaUrl, voucherHtml } from "./image";
 
 const MEDIA_TTL_MS = 7 * 24 * 3600_000;
@@ -35,6 +35,10 @@ export const quoteOverrides: {
 /** Cuánto recuerda el asistente del grupo (para seguir una charla). */
 const ASSISTANT_MEMORY_MS = 6 * 3600_000;
 const ASSISTANT_MEMORY_TURNS = 12;
+/** Intercambios completos (con pantallas de Sabre) que el asistente recuerda. */
+const ASSISTANT_MEMORY_EXCHANGES = 8;
+/** Después de este tiempo sin mensajes, el área de trabajo de Sabre se limpia antes de seguir. */
+const ASSISTANT_WORKAREA_MS = 30 * 60_000;
 
 export function quotesStub(env: Env): DurableObjectStub<QuoteRunner> {
   return env.QUOTES.get(env.QUOTES.idFromName("quotes"));
@@ -57,6 +61,7 @@ export class QuoteRunner extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS asks (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, quoted TEXT, enqueued_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS owner_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS ask_usage (day TEXT PRIMARY KEY, n INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS owner_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, json TEXT NOT NULL);
       `);
     });
   }
@@ -323,8 +328,26 @@ export class QuoteRunner extends DurableObject<Env> {
       .toArray()
       .reverse()
       .map((r): AssistantTurn => ({ role: r.role === "assistant" ? "assistant" : "user", text: r.text }));
+    this.sql.exec("DELETE FROM owner_exchanges WHERE at < ?", Date.now() - ASSISTANT_MEMORY_MS);
+    const exchanges = this.sql
+      .exec<{ at: number; json: string }>("SELECT at, json FROM owner_exchanges ORDER BY id DESC LIMIT ?", ASSISTANT_MEMORY_EXCHANGES)
+      .toArray()
+      .reverse();
+    const transcript = exchanges.flatMap((e, i) => {
+      try {
+        const msgs = JSON.parse(e.json) as Anthropic.Beta.BetaMessageParam[];
+        // Los dos últimos intercambios van con las pantallas completas; los anteriores, recortadas.
+        return i >= exchanges.length - 2 ? msgs : shrinkExchange(msgs, 1_500);
+      } catch {
+        return [];
+      }
+    });
+    // Si pasó mucho desde el último mensaje, se arranca con el área de trabajo vacía (como cerrar la terminal).
+    const lastAt = exchanges.at(-1)?.at ?? 0;
+    if (Date.now() - lastAt > ASSISTANT_WORKAREA_MS) await (quoteOverrides.sabre ?? this.sabreTools()).call("sabre_ignorar", {}).catch(() => undefined);
     const input: AssistantInput = {
       text,
+      ...(transcript.length ? { transcript } : {}),
       ...(quoted ? { quotedText: quoted } : {}),
       history,
       today: day,
@@ -335,6 +358,9 @@ export class QuoteRunner extends DurableObject<Env> {
       const run = quoteOverrides.assistant ?? ((i: AssistantInput, a: OwnerActions) => this.runAssistantAgent(i, a));
       const r = await run(input, this.ownerActions());
       reply = r.reply.trim() || "Listo.";
+      let json = JSON.stringify(r.transcript ?? []);
+      if (json.length > 1_500_000) json = JSON.stringify(shrinkExchange(r.transcript ?? [], 1_500));
+      this.sql.exec("INSERT INTO owner_exchanges (at, json) VALUES (?, ?)", Date.now(), json);
       console.log(JSON.stringify({ evt: "assistant_done", steps: r.steps, tokens: r.inputTokens + r.outputTokens }));
       await audit(this.env.DB, "owner", "assistant", { steps: r.steps, tokens: r.inputTokens + r.outputTokens, bookings: r.bookings });
     } catch (err) {
@@ -443,7 +469,7 @@ export class QuoteRunner extends DurableObject<Env> {
 
   private sabreTools(): SabreTools {
     const mcp = new McpClient(this.env.SABRE);
-    return { list: () => mcp.listTools(), call: (n, a) => mcp.callTool(n, a) };
+    return { list: () => mcp.listTools(), call: (n, a) => mcp.callTool(n, a), instructions: () => mcp.instructions() };
   }
 
   /** Imagen guardada (la pide el gateway con un enlace firmado). */

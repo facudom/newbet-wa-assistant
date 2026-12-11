@@ -133,7 +133,8 @@ describe("agente de cotización", () => {
     const failing = new Anthropic({ apiKey: "x", maxRetries: 0, fetch: (async () => new Response("{}", { status: 500 })) as typeof fetch });
     const sabre = fakeSabre();
     await expect(runQuote({ client: failing, sabre }, INPUT)).rejects.toThrow();
-    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_ignorar"]);
+    // Arranca y termina con el área vacía.
+    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_ignorar", "sabre_ignorar"]);
   });
 });
 

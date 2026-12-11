@@ -51,7 +51,7 @@ describe("transcripción de audios", () => {
   it("audio reenviado al grupo: contesta solo con la transcripción; grabado por vos: también va al asistente", async () => {
     const gw = await connectGateway();
     const asked: string[] = [];
-    quoteOverrides.assistant = async (i) => (asked.push(i.text), { reply: "ok", steps: 0, inputTokens: 0, outputTokens: 0, bookings: [] });
+    quoteOverrides.assistant = async (i) => (asked.push(i.text), { reply: "ok", steps: 0, inputTokens: 0, outputTokens: 0, bookings: [], transcript: [] });
     const audio = (id: string, forwarded: boolean) =>
       gw.send({
         t: "msg",

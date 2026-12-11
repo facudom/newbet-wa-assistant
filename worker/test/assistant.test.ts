@@ -65,7 +65,7 @@ const images: { n: number; caption: string }[] = [];
 const INPUT: AssistantInput = { text: "qué vuelos hay a Miami el 20/12?", history: [], today: "2026-12-08", agencyPhone: "541100000000" };
 
 describe("asistente del grupo", () => {
-  it("consulta Sabre, contesta y deja el área limpia; no ofrece emitir ni cancelar", async () => {
+  it("consulta Sabre y contesta dejando el área como está (sigue en el próximo mensaje); no ofrece emitir", async () => {
     const { client, bodies } = scriptedClaude([
       [tool("t1", "sabre_disponibilidad", { origen: "BUE", destino: "MIA", fecha: "2026-12-20" })],
       [tool("t2", "sabre_emitir", {})],
@@ -77,7 +77,8 @@ describe("asistente del grupo", () => {
     expect(offered).not.toContain("sabre_emitir");
     expect(offered).toContain("sabre_cancelar_reserva");
     expect(offered).toEqual(expect.arrayContaining(["sabre_disponibilidad", "sabre_ver_pnr", "listar_pedidos", "cotizar_pedido"]));
-    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_disponibilidad", "sabre_ignorar"]);
+    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_disponibilidad"]);
+    expect(r.transcript.at(-1)!.role).toBe("assistant");
     expect(r.reply).toBe("Hay AA 900 a las 21:35.");
   });
 
@@ -104,7 +105,7 @@ describe("asistente del grupo", () => {
     ]);
     const sabre = fakeSabre();
     const r = await runAssistant({ client, sabre, actions }, { ...INPUT, text: "agregale el teléfono 1152747500 a ABCDEF" });
-    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_comando", "sabre_comando", "sabre_comando", "sabre_comando", "sabre_confirmar", "sabre_ignorar"]);
+    expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_comando", "sabre_comando", "sabre_comando", "sabre_comando", "sabre_confirmar"]);
     expect(r.reply).toContain("ABCDEF");
   });
 
@@ -145,7 +146,24 @@ describe("asistente del grupo", () => {
     const r = await runAssistant({ client: flaky, sabre, actions }, INPUT);
     expect(r.interrupted).toBe(true);
     expect(r.reply).toContain("XYZABC");
-    expect(sabre.calls.at(-1)!.name).toBe("sabre_ignorar");
+    // El área queda como estaba para poder seguir; la memoria guarda el intercambio terminado en respuesta.
+    expect(sabre.calls.map((c) => c.name)).not.toContain("sabre_ignorar");
+    expect(r.transcript.at(-1)).toMatchObject({ role: "assistant" });
+  });
+
+  it("recuerda las pantallas de Sabre del mensaje anterior (como la charla en Claude)", async () => {
+    const first = scriptedClaude([
+      [tool("t1", "sabre_disponibilidad", { origen: "PDP", destino: "AEP", fecha: "2026-12-27" })],
+      [{ type: "text", text: "Opción 2: G3 7223 16:15." }],
+    ]);
+    const sabre = fakeSabre();
+    const r1 = await runAssistant({ client: first.client, sabre, actions }, INPUT);
+    const second = scriptedClaude([[{ type: "text", text: "Vendido." }]]);
+    await runAssistant({ client: second.client, sabre, actions }, { ...INPUT, text: "reservá la 2", transcript: r1.transcript });
+    const msgs = second.bodies[0]!.messages as { role: string; content: unknown }[];
+    expect(msgs.length).toBe(5);
+    expect(JSON.stringify(msgs[2]!.content)).toContain("tool_result");
+    expect(JSON.stringify(msgs.at(-1)!.content)).toContain("reservá la 2");
   });
 
   it("manda la imagen del itinerario del área de trabajo o de una reserva", async () => {
@@ -173,7 +191,7 @@ describe("asistente del grupo", () => {
     const seen: AssistantInput[] = [];
     quoteOverrides.assistant = async (i, a) => {
       seen.push(i);
-      return { reply: `Respuesta ${seen.length}: ${await a.listRequests()}`.slice(0, 40), steps: 1, inputTokens: 1, outputTokens: 1, bookings: [] };
+      return { reply: `Respuesta ${seen.length}: ${await a.listRequests()}`.slice(0, 40), steps: 1, inputTokens: 1, outputTokens: 1, bookings: [], transcript: [] };
     };
     const msg = (id: string, text: string) =>
       gw.send({ t: "msg", eid: `e-${id}`, message: { id, chatJid: GROUP, isGroup: true, senderJid: SELF, fromMe: true, timestamp: Math.floor(Date.now() / 1000), kind: "text", text, source: "notify" } });
