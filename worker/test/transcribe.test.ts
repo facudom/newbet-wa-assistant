@@ -102,3 +102,30 @@ async function connectGateway() {
   };
   return { send, sends };
 }
+
+import { blacklistPhone } from "../src/bridge";
+
+describe("lista negra por número", () => {
+  it("entiende los formatos de número", () => {
+    expect(blacklistPhone("lista negra +54 9 11 5349-5987")).toBe("5491153495987");
+    expect(blacklistPhone("agregá a la lista negra 11 5349 5987")).toBe("5491153495987");
+    expect(blacklistPhone("lista negra 54 11 5349 5987")).toBe("5491153495987");
+    expect(blacklistPhone("lista negra")).toBeUndefined();
+  });
+
+  it("agrega desde el grupo y ya no se procesan sus mensajes", async () => {
+    const gw = await connectGateway();
+    gw.send({
+      t: "msg",
+      eid: "e-bl1",
+      message: { id: "BL1", chatJid: GROUP, isGroup: true, senderJid: SELF, fromMe: true, timestamp: Math.floor(Date.now() / 1000), kind: "text", text: "Agregá a la lista negra +54 9 11 5349-5987", source: "notify" },
+    });
+    const [r] = await gw.sends(1);
+    expect(r!.text).toContain("+5491153495987");
+    expect(r!.text).toContain("quedó en la lista negra");
+    const hash = await chatHash(env.HASH_KEY, "5491153495987@s.whatsapp.net");
+    expect(await env.DB.prepare("SELECT 1 FROM exclusions WHERE chat_hash = ?").bind(hash).first()).toBeTruthy();
+    const res = await post({ chatJid: "5491153495987@s.whatsapp.net", isGroup: false, senderJid: "5491153495987@s.whatsapp.net", fromMe: false, kind: "audio", source: "notify" });
+    expect(await res.json()).toEqual({ skipped: "skipped" });
+  });
+});

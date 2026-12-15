@@ -309,7 +309,11 @@ export class WaBridge extends DurableObject<Env> {
     // "cotizar BUE MIA 20/12 economy con American": pedido escrito directo en el grupo.
     const directQuote = quoteCmd ? null : /^cotiz(?:a|á|ar|ame|ámelo|amelo)?\s+([\s\S]{6,})$/i.exec((m.text ?? "").trim());
     const availability = /^dispo(?:nibilidad)?\s+([\s\S]{4,})$/i.exec((m.text ?? "").trim());
-    if (availability) {
+    // "lista negra +54 9 11 5349-5987" / "sacá de la lista negra 11 5349 5987": por número.
+    const blNumber = /lista\s+negra/i.test(m.text ?? "") ? blacklistPhone(m.text ?? "") : undefined;
+    if (blNumber) {
+      await this.blacklistByNumber(blNumber, /\b(sac|quit|borr|elimin|remov)/i.test(m.text ?? ""));
+    } else if (availability) {
       // No bloquea la conexión con el gateway mientras consulta Sabre.
       this.ctx.waitUntil(quotesStub(this.env).availability(availability[1]!.trim()));
     } else if (quoteCmd) {
@@ -355,6 +359,24 @@ export class WaBridge extends DurableObject<Env> {
     } else if ((m.text ?? "").trim()) {
       await this.askAssistant(m);
     }
+  }
+
+  /** Agrega (o saca) un número de la lista negra. Se guarda solo el hash del chat y el número como etiqueta. */
+  private async blacklistByNumber(phone: string, remove: boolean): Promise<void> {
+    const hash = await chatHash(this.env.HASH_KEY, `${phone}@s.whatsapp.net`);
+    const label = `+${phone}`;
+    if (remove) {
+      await this.env.DB.prepare("DELETE FROM exclusions WHERE chat_hash = ?").bind(hash).run();
+      await audit(this.env.DB, "owner", "exclusion_remove", { source: "numero" });
+      await this.sendToPrivateGroup({ text: `✅ Listo, *${label}* salió de la lista negra.`, force: true }, "owner");
+      return;
+    }
+    await this.env.DB.prepare("INSERT INTO exclusions (chat_hash, label) VALUES (?, ?) ON CONFLICT(chat_hash) DO UPDATE SET label = excluded.label")
+      .bind(hash, label)
+      .run();
+    await chatStub(this.env, hash).forget();
+    await audit(this.env.DB, "owner", "exclusion_add", { source: "numero" });
+    await this.sendToPrivateGroup({ text: `🚫 Listo, *${label}* quedó en la lista negra. No leo más ese chat.`, force: true }, "owner");
   }
 
   /** Cualquier otra cosa: la atiende el asistente (Claude + Sabre) y contesta en el grupo. */
@@ -521,4 +543,18 @@ export class WaBridge extends DurableObject<Env> {
       .toArray()
       .map((r) => ({ cmdId: r.cmd_id, status: r.status, attempts: r.attempts, createdAt: new Date(r.created_at).toISOString() }));
   }
+}
+
+/**
+ * Número de WhatsApp (solo dígitos, con código de país) escrito en un mensaje: "+54 9 11 5349-5987",
+ * "11 5349 5987" (se asume Argentina, celular). undefined si no hay un número claro.
+ */
+export function blacklistPhone(text: string): string | undefined {
+  const m = /\+?\d[\d\s().-]{7,}\d/.exec(text);
+  if (!m) return undefined;
+  let d = m[0].replace(/\D/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
+  if (d.length === 10) d = `549${d}`; // 11 5349 5987
+  else if (d.length === 12 && d.startsWith("54") && !d.startsWith("549")) d = `549${d.slice(2)}`; // 54 11 5349 5987
+  return d.length >= 11 && d.length <= 15 ? d : undefined;
 }
