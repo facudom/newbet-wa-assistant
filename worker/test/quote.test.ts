@@ -136,6 +136,14 @@ describe("agente de cotización", () => {
     // Arranca y termina con el área vacía.
     expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_ignorar", "sabre_ignorar"]);
   });
+
+  it("con el tiempo vencido corta y avisa en vez de quedar trabada", async () => {
+    let called = 0;
+    const client = new Anthropic({ apiKey: "x", maxRetries: 0, fetch: (async () => { called++; return new Response("{}", { status: 500 }); }) as typeof fetch });
+    const r = await runQuote({ client, sabre: fakeSabre(), deadline: Date.now() - 1 }, INPUT);
+    expect(called).toBe(0);
+    expect(r.stoppedEarly).toContain("se acabó el tiempo");
+  });
 });
 
 describe("reservas", () => {

@@ -38,6 +38,11 @@ const ASSISTANT_MEMORY_MS = 6 * 3600_000;
 const ASSISTANT_MEMORY_TURNS = 12;
 /** Intercambios completos (con pantallas de Sabre) que el asistente recuerda. */
 const ASSISTANT_MEMORY_EXCHANGES = 8;
+/**
+ * Tiempo máximo de una cotización o de una respuesta del asistente. Cloudflare corta la alarma del Durable Object
+ * a los 15 minutos: si se pasa, la corrida muere a mitad de camino sin avisar nada (queda "trabada").
+ */
+const RUN_BUDGET_MS = 9 * 60_000;
 /** Después de este tiempo sin mensajes, el área de trabajo de Sabre se limpia antes de seguir. */
 const ASSISTANT_WORKAREA_MS = 30 * 60_000;
 
@@ -177,7 +182,7 @@ export class QuoteRunner extends DurableObject<Env> {
     }
 
     const data = (req.data ? JSON.parse(req.data) : {}) as { trip?: unknown; missing_info?: string[] };
-    const convo = await chatStub(this.env, req.chat_hash).conversationForQuote();
+    const convo = await chatStub(this.env, req.chat_hash).conversationForQuote(60);
     const input: QuoteInput = {
       code,
       clientName: req.client_name ?? convo.clientName ?? "Cliente",
@@ -238,8 +243,9 @@ export class QuoteRunner extends DurableObject<Env> {
     const mcp = new McpClient(this.env.SABRE);
     return runQuote(
       {
-        client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 4, timeout: 5 * 60_000 }),
+        client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 2 * 60_000 }),
         sabre: { list: () => mcp.listTools(), call: (n, a) => mcp.callTool(n, a) },
+        deadline: Date.now() + RUN_BUDGET_MS,
       },
       input,
     );
@@ -378,7 +384,7 @@ export class QuoteRunner extends DurableObject<Env> {
   private async runAssistantAgent(input: AssistantInput, actions: OwnerActions): Promise<AssistantResult> {
     if (!this.env.ANTHROPIC_API_KEY) throw new Error("falta ANTHROPIC_API_KEY");
     return runAssistant(
-      { client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 4, timeout: 5 * 60_000 }), sabre: quoteOverrides.sabre ?? this.sabreTools(), actions, ...(this.env.ASSISTANT_MODEL ? { model: this.env.ASSISTANT_MODEL } : {}) },
+      { client: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 2 * 60_000 }), sabre: quoteOverrides.sabre ?? this.sabreTools(), actions, deadline: Date.now() + RUN_BUDGET_MS, ...(this.env.ASSISTANT_MODEL ? { model: this.env.ASSISTANT_MODEL } : {}) },
       input,
     );
   }

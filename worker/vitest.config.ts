@@ -17,6 +17,7 @@ export default defineConfig(async () => {
             HASH_KEY: "h".repeat(64),
             PRIVATE_GROUP_JID: "120363000000000001@g.us",
             AUTO_QUOTE: "0",
+            CRM_AUTO: "0",
             VOUCHERS_API_SECRET: "v".repeat(40),
           },
         },

@@ -281,7 +281,12 @@ export interface AgentDeps {
   client: Anthropic;
   sabre: SabreTools;
   model?: string;
+  /** Hora límite (ms). Cerca del límite se le pide al modelo que cierre; pasado, se corta con lo que haya. */
+  deadline?: number;
 }
+
+/** Tiempo antes del límite en que se le avisa al modelo que cierre. */
+export const WRAP_UP_MS = 3 * 60_000;
 
 export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteResult> {
   const mcpTools = (await deps.sabre.list()).filter((t) => QUOTE_TOOLS.has(t.name));
@@ -305,7 +310,12 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
   await deps.sabre.call("sabre_ignorar", {}).catch(() => undefined);
 
   try {
+    let warned = false;
     for (let turn = 0; turn < MAX_STEPS && !finished; turn++) {
+      if (deps.deadline && Date.now() > deps.deadline) {
+        result.stoppedEarly = `se acabó el tiempo de la cotización${result.options.length ? "" : " sin alternativas registradas"}: pedila de nuevo con una instrucción más acotada (aerolínea, ruta o fecha)`;
+        break;
+      }
       const response = await deps.client.beta.messages.create({
         model: deps.model ?? QUOTE_MODEL,
         max_tokens: 16_000,
@@ -382,6 +392,10 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
           }
         }
         outputs.push({ type: "tool_result", tool_use_id: call.id, content: out.text || "(sin texto)", ...(out.isError ? { is_error: true } : {}) });
+      }
+      if (!warned && deps.deadline && Date.now() > deps.deadline - WRAP_UP_MS) {
+        warned = true;
+        outputs.push({ type: "text", text: "Queda poco tiempo: no busques más. Registrá la alternativa que tengas en el área (si hay), reservala si corresponde y llamá a finalizar." } as never);
       }
       messages.push({ role: "user", content: outputs });
       if (turn === MAX_STEPS - 1 && !finished) result.stoppedEarly = "se alcanzó el máximo de pasos";

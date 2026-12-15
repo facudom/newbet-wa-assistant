@@ -34,7 +34,7 @@ export class McpClient {
     };
     if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
     // Tope por llamada: una cotización corre dentro de una alarma del DO y no puede quedar colgada de Sabre.
-    return this.fetcher.fetch(this.url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(180_000) });
+    return this.fetcher.fetch(this.url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
   }
 
   private async rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {

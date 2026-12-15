@@ -224,7 +224,7 @@ export function renderAssistantInput(i: AssistantInput): string {
 }
 
 export async function runAssistant(
-  deps: { client: Anthropic; sabre: SabreTools; actions: OwnerActions; model?: string },
+  deps: { client: Anthropic; sabre: SabreTools; actions: OwnerActions; model?: string; deadline?: number },
   input: AssistantInput,
 ): Promise<AssistantResult> {
   const mcpTools = (await deps.sabre.list()).filter((t) => assistantToolAllowed(t.name));
@@ -261,7 +261,14 @@ export async function runAssistant(
   const ownerText = [input.text, input.quotedText ?? "", ...input.history.map((h) => h.text)].join("\n").toUpperCase();
 
   try {
+    let warned = false;
     for (let turn = 0; turn < MAX_STEPS; turn++) {
+      if (deps.deadline && Date.now() > deps.deadline) {
+        const done = result.bookings.length ? `\nLo que sí quedó grabado en Sabre: ${result.bookings.join(", ")}.` : "";
+        result.reply = `⚠️ Se me acabó el tiempo antes de terminar.${done}\nRevisá el área en Sabre y pedime el paso que falta.`;
+        result.interrupted = true;
+        break;
+      }
       let response: Anthropic.Beta.BetaMessage;
       try {
         response = await deps.client.beta.messages.create({
@@ -305,6 +312,10 @@ export async function runAssistant(
         result.steps++;
         const out = await runTool(deps, call, previews, result, ownerText);
         outputs.push({ type: "tool_result", tool_use_id: call.id, content: out.text || "(sin texto)", ...(out.isError ? { is_error: true } : {}) });
+      }
+      if (!warned && deps.deadline && Date.now() > deps.deadline - 3 * 60_000) {
+        warned = true;
+        outputs.push({ type: "text", text: "Queda poco tiempo: cerrá lo que estás haciendo y contestale a Facundo con lo que tengas." } as never);
       }
       messages.push({ role: "user", content: outputs });
       if (turn === MAX_STEPS - 1) result.reply = `${text}\n\n⚠️ Corté porque llegué al máximo de pasos.`.trim();
