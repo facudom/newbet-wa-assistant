@@ -32,6 +32,40 @@ export interface ChatInbound {
   chatHash: string;
 }
 
+const QUOTABLE: ReadonlySet<string> = new Set(["pedido_nuevo", "seguimiento_cotizacion", "consulta_comercial"]);
+
+/** Clave del viaje para saber si una actualización cambió lo que hay que cotizar. */
+function tripKey(t: Partial<Classification["trip"]> | undefined): string {
+  if (!t) return "";
+  const norm = (v: unknown) => String(v ?? "").trim().toUpperCase();
+  return [
+    norm(t.origin),
+    (t.destinations ?? []).map(norm).join(","),
+    norm(t.depart_date),
+    norm(t.return_date),
+    norm(t.adults),
+    norm(t.children),
+    norm(t.infants),
+    norm(t.cabin),
+  ].join("|");
+}
+
+/**
+ * Se cotiza solo si el viaje tiene destino y fecha y la categoría es de cotizar. Un pedido nuevo siempre;
+ * una actualización, si el viaje cambió respecto de lo que ya estaba (por ejemplo, recién ahora trae la fecha).
+ */
+export function shouldAutoQuote(c: Classification, previous?: { data: string | null } | null): boolean {
+  if (!QUOTABLE.has(c.category) || !c.trip.destinations.length || !c.trip.depart_date) return false;
+  if (!previous) return true;
+  let before: Partial<Classification["trip"]> | undefined;
+  try {
+    before = (JSON.parse(previous.data ?? "{}") as { trip?: Partial<Classification["trip"]> }).trip;
+  } catch {
+    before = undefined;
+  }
+  return tripKey(before) !== tripKey(c.trip);
+}
+
 export type BatchOutcome =
   | { status: "empty" | "paused" | "trivial" | "personal_cooldown" | "limit" | "no_classifier" | "retry" | "failed" }
   | { status: "classified"; category: string; requestId?: number };
@@ -305,8 +339,12 @@ export class ChatSession extends DurableObject<Env> {
     const client = this.get("client_name") ?? (this.get("is_group") === "1" ? (this.get("group_name") ?? "Grupo") : "Cliente");
 
     let id: number;
+    let previous: { status: string; data: string | null; crm_status: string | null } | null = null;
     if (continues && open) {
       id = open.id;
+      previous = await this.env.DB.prepare("SELECT status, data, crm_status FROM requests WHERE id = ?")
+        .bind(id)
+        .first<{ status: string; data: string | null; crm_status: string | null }>();
       await this.env.DB.prepare(
         `UPDATE requests SET data = ?, needs_human = MAX(needs_human, ?), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
       )
@@ -336,14 +374,18 @@ export class ChatSession extends DurableObject<Env> {
     if (sent.ok && sent.cmdId) {
       await this.env.DB.prepare("INSERT OR IGNORE INTO request_notifications (cmd_id, request_id) VALUES (?, ?)").bind(sent.cmdId, id).run();
     }
-    // Pedido al CRM con el teléfono del chat (si CRM_AUTO=1). Si falla, no frena el resto.
+    // Cotización automática (AUTO_QUOTE=1): pedidos nuevos y también actualizaciones que traen un viaje
+    // que cambió (otro destino, fechas, pasajeros o cabina, o recién ahora tiene destino y fecha).
+    // Va antes que el CRM: si el CRM tarda o falla, la cotización no espera.
+    if (this.env.AUTO_QUOTE === "1" && shouldAutoQuote(c, continues ? previous : undefined)) {
+      await quotesStub(this.env).enqueue(id);
+    }
+    // Pedido al CRM con el teléfono del chat (si CRM_AUTO=1). Si falla, no frena el resto y avisa una sola vez por pedido.
     if (this.env.CRM_AUTO === "1" && c.category !== "requiere_humano") {
       const msg = await registerRequestInCrm(this.env, id).catch((err) => `No se pudo registrar ${requestCode(id)} en el CRM: ${String(err).slice(0, 200)}`);
-      if (msg.startsWith("No se pudo")) await bridgeStub(this.env).sendToPrivateGroup({ text: `⚠️ ${msg}` });
-    }
-    // Cotización automática de pedidos nuevos con destino y fecha (AUTO_QUOTE=1).
-    if (!continues && c.category === "pedido_nuevo" && c.trip.destinations.length && c.trip.depart_date && this.env.AUTO_QUOTE === "1") {
-      await quotesStub(this.env).enqueue(id);
+      const failed = msg.startsWith("No se pudo");
+      console.log(JSON.stringify({ evt: "crm_request", ok: !failed, ...(failed ? { error: msg.replace(/^.*?en el CRM: /, "").slice(0, 160) } : {}) }));
+      if (failed && previous?.crm_status !== "error") await bridgeStub(this.env).sendToPrivateGroup({ text: `⚠️ ${msg}` });
     }
     return id;
   }

@@ -89,27 +89,50 @@ interface RpcMessage {
   error?: { message?: string };
 }
 
+/** Saca el mensaje con ese id de un evento SSE ("data: ..." en una o más líneas). */
+function eventMessage(event: string, id: number): RpcMessage | undefined {
+  const data = event
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith("data:"))
+    .map((l) => l.slice(5).trimStart())
+    .join("\n");
+  if (!data) return undefined;
+  try {
+    const msg = JSON.parse(data) as RpcMessage;
+    return msg.id === id ? msg : undefined;
+  } catch {
+    return undefined; // evento que no es JSON
+  }
+}
+
 async function readMessage(res: Response, id: number): Promise<RpcMessage> {
   const type = res.headers.get("content-type") ?? "";
-  const body = await res.text();
-  if (type.includes("text/event-stream")) {
-    // Eventos separados por línea en blanco; cada uno con líneas "data: ...".
-    for (const event of body.split(/\r?\n\r?\n/)) {
-      const data = event
-        .split(/\r?\n/)
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).trimStart())
-        .join("\n");
-      if (!data) continue;
-      try {
-        const msg = JSON.parse(data) as RpcMessage;
-        if (msg.id === id) return msg;
-      } catch {
-        /* evento que no es JSON */
+  if (type.includes("text/event-stream") && res.body) {
+    // Se lee a medida que llega y se corta apenas aparece el resultado: el servidor puede dejar
+    // el stream abierto después de responder, y esperar el final colgaba la llamada hasta el tope.
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (value) buf += value;
+        const parts = buf.split(/\r?\n\r?\n/);
+        buf = done ? "" : (parts.pop() ?? "");
+        for (const event of parts) {
+          const msg = eventMessage(event, id);
+          if (msg) return msg;
+        }
+        if (done) {
+          const last = buf ? eventMessage(buf, id) : undefined;
+          if (last) return last;
+          throw new Error("MCP: la respuesta no trajo el resultado");
+        }
       }
+    } finally {
+      reader.cancel().catch(() => {});
     }
-    throw new Error("MCP: la respuesta no trajo el resultado");
   }
+  const body = await res.text();
   const parsed = JSON.parse(body) as RpcMessage | RpcMessage[];
   const msg = Array.isArray(parsed) ? parsed.find((m) => m.id === id) : parsed;
   if (!msg) throw new Error("MCP: respuesta sin resultado");
