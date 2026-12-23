@@ -13,11 +13,12 @@ import makeWASocket, {
 import type { Logger } from "pino";
 import qrcode from "qrcode-terminal";
 import { join } from "node:path";
-import type { GatewayStatus, InboundMessage } from "../../shared/protocol.js";
+import { MAX_AUDIO_BYTES, type GatewayStatus, type InboundMessage } from "../../shared/protocol.js";
 import { useEncryptedAuthState } from "./auth-state.js";
 import type { GatewayConfig } from "./config.js";
 import { maskJid } from "./logger.js";
 import { normalizeMessage } from "./normalize.js";
+import { pdfText } from "./pdftext.js";
 import { checkSend, type SendCommand } from "./send-policy.js";
 import type { Transcriber } from "./transcribe.js";
 
@@ -173,10 +174,35 @@ export class WhatsApp {
     }
     // Audios en vivo: se transcriben antes de mandarlos (el Worker decide si corresponde).
     if (msg.kind === "audio" && type === "notify" && this.events.transcribe) await this.addTranscript(m, msg);
+    // PDF en vivo (vouchers, e-tickets): se lee el texto acá, sin mandar el archivo a ningún lado.
+    if (msg.kind === "document" && type === "notify") await this.addDocText(m, msg);
     try {
       await this.events.onMessage(msg);
     } catch (err) {
       this.logger.error({ err: String(err), id: msg.id }, "whatsapp: no se pudo encolar el mensaje");
+    }
+  }
+
+  private async addDocText(raw: WAMessage, msg: InboundMessage): Promise<void> {
+    const doc =
+      raw.message?.documentMessage ??
+      raw.message?.documentWithCaptionMessage?.message?.documentMessage ??
+      raw.message?.ephemeralMessage?.message?.documentMessage ??
+      raw.message?.ephemeralMessage?.message?.documentWithCaptionMessage?.message?.documentMessage;
+    const isPdf = /pdf/i.test(doc?.mimetype ?? "") || /\.pdf$/i.test(doc?.fileName ?? "");
+    if (!doc || !isPdf || Number(doc.fileLength ?? 0) > MAX_AUDIO_BYTES) return;
+    try {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("descarga del PDF: tiempo agotado")), AUDIO_DOWNLOAD_TIMEOUT_MS);
+      });
+      const buf = (await Promise.race([downloadMediaMessage(raw, "buffer", {}), timeout]).finally(() => clearTimeout(timer))) as Buffer;
+      if (buf.length > MAX_AUDIO_BYTES) return;
+      const text = await pdfText(new Uint8Array(buf));
+      if (text) msg.docText = text;
+    } catch (err) {
+      // Sin el texto: el documento llega igual, como "[documento]".
+      this.logger.warn({ err: String(err).slice(0, 200), id: msg.id }, "whatsapp: no se pudo leer un PDF");
     }
   }
 

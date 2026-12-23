@@ -25,6 +25,11 @@ const PERSONAL_COOLDOWN_HOURS = 12;
 const RETRY_DELAY_MS = 2 * 60_000;
 const MAX_ATTEMPTS = 3;
 const OPEN_REQUEST_DAYS = 14;
+/** Texto de un PDF (voucher, e-ticket) que se guarda en la conversación. */
+const MAX_DOC_IN_CHAT = 1500;
+/** Documentos con texto que se guardan por chat, y por cuántos días. */
+const MAX_DOCS = 3;
+const DOC_DAYS = 60;
 
 export interface ChatInbound {
   message: InboundMessage;
@@ -72,7 +77,14 @@ export type BatchOutcome =
 
 function describe(m: InboundMessage): string {
   if (m.kind === "audio" && m.transcribed && m.text?.trim()) return `[audio${m.forwarded ? " reenviado" : ""}, transcripción] ${m.text.trim()}`;
-  const body = m.text?.trim() || `[${m.kind === "image" ? "imagen" : m.kind === "audio" ? "audio" : m.kind === "document" ? "documento" : m.kind}]`;
+  if (m.kind === "document") {
+    const name = m.fileName?.trim() ? ` "${m.fileName.trim().slice(0, 120)}"` : "";
+    const caption = m.text?.trim() ? ` ${m.text.trim()}` : "";
+    const content = m.docText?.trim() ? `\n[contenido del documento]\n${m.docText.trim().slice(0, MAX_DOC_IN_CHAT)}` : "";
+    const quotedDoc = m.quotedText?.trim() ? ` (respondiendo a: "${m.quotedText.trim().slice(0, 300)}")` : "";
+    return `[documento${m.forwarded ? " reenviado" : ""}${name}]${caption}${quotedDoc}${content}`;
+  }
+  const body = m.text?.trim() || `[${m.kind === "image" ? "imagen" : m.kind === "audio" ? "audio" : m.kind}]`;
   const quoted = m.quotedText?.trim() ? ` (respondiendo a: "${m.quotedText.trim().slice(0, 300)}")` : "";
   return body + quoted;
 }
@@ -94,6 +106,7 @@ export class ChatSession extends DurableObject<Env> {
           who TEXT NOT NULL, text TEXT NOT NULL, processed INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL);
       `);
     });
   }
@@ -131,6 +144,10 @@ export class ChatSession extends DurableObject<Env> {
       describe(m),
       m.fromMe ? 1 : 0,
     );
+    if (m.kind === "document" && m.docText?.trim()) {
+      // Vouchers y e-tickets: se guardan más tiempo que la charla, para entender cambios de reservas ya emitidas.
+      this.sql.exec("INSERT OR REPLACE INTO docs (id, at, who, text) VALUES (?, ?, ?, ?)", m.id, Math.floor(m.timestamp), who, describe(m));
+    }
     this.prune();
     if (input.route === "candidate") {
       this.set("attempts", "0");
@@ -145,6 +162,15 @@ export class ChatSession extends DurableObject<Env> {
       "DELETE FROM msgs WHERE processed = 1 AND id NOT IN (SELECT id FROM msgs ORDER BY at DESC LIMIT ?)",
       CONTEXT_MAX_MESSAGES,
     );
+    this.sql.exec("DELETE FROM docs WHERE at < ?", Math.floor(Date.now() / 1000) - DOC_DAYS * 86400);
+    this.sql.exec("DELETE FROM docs WHERE id NOT IN (SELECT id FROM docs ORDER BY at DESC LIMIT ?)", MAX_DOCS);
+  }
+
+  /** Documentos guardados que ya no están en la charla reciente (más viejos primero). */
+  private olderDocs(): { id: string; at: number; who: string; text: string }[] {
+    return this.sql
+      .exec<{ id: string; at: number; who: string; text: string }>("SELECT id, at, who, text FROM docs WHERE id NOT IN (SELECT id FROM msgs) ORDER BY at")
+      .toArray();
   }
 
   async alarm(): Promise<void> {
@@ -214,6 +240,7 @@ export class ChatSession extends DurableObject<Env> {
       .exec<{ id: string; at: number; who: string; text: string }>("SELECT id, at, who, text FROM msgs ORDER BY at")
       .toArray()
       .map((r) => ({ who: r.who, at: r.at, text: r.text, isNew: pendingIds.has(r.id) }));
+    lines.unshift(...this.olderDocs().map((d) => ({ who: d.who, at: d.at, text: d.text, isNew: false })));
 
     let result: Classification;
     let usage = { input: 0, output: 0 };
@@ -248,6 +275,7 @@ export class ChatSession extends DurableObject<Env> {
       // No se guarda texto de conversaciones personales.
       if (result.category === "personal") {
         this.sql.exec("DELETE FROM msgs");
+        this.sql.exec("DELETE FROM docs");
         this.set("personal_until", String(Date.now() + PERSONAL_COOLDOWN_HOURS * 3600_000));
         await this.suggestBlacklist(chatHash);
       } else {
@@ -297,6 +325,7 @@ export class ChatSession extends DurableObject<Env> {
       .exec<{ at: number; who: string; text: string }>("SELECT at, who, text FROM msgs ORDER BY at DESC LIMIT ?", maxLines)
       .toArray()
       .reverse();
+    rows.unshift(...this.olderDocs());
     const fmt = (s: number) =>
       new Date(s * 1000).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     const clientName = this.get("client_name");

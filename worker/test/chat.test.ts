@@ -417,3 +417,35 @@ describe("simular un cliente", () => {
     expect(card.text).not.toContain("+cliente");
   });
 });
+
+describe("vouchers en el chat", () => {
+  it("el texto de un PDF viejo (voucher) llega al clasificador aunque la charla ya se haya limpiado", async () => {
+    const calls = fakeClassifier(() => classification({ category: "modificacion_reserva", relates_to_open_request: false }));
+    const jid = "5491155559911@s.whatsapp.net";
+    const hash = await chatHash(env.HASH_KEY, jid);
+    const chat = await chatOf(jid);
+    const tenDaysAgo = Math.floor(Date.now() / 1000) - 10 * 86400;
+    await chat.add({
+      chatHash: hash,
+      route: "own_context",
+      message: msg({
+        chatJid: jid,
+        senderJid: SELF,
+        fromMe: true,
+        timestamp: tenDaysAgo,
+        kind: "document",
+        text: undefined,
+        fileName: "Voucher GOMEZ.pdf",
+        docText: "Código de reserva: QXJKLM\nAR 1404 28 DIC 2026 AEP 08:10 BRC 10:30\nAR 1405 10 ENE 2027 BRC 11:20 AEP 13:35\nBoleto 0442345678901",
+      }),
+    });
+    await chat.add({ chatHash: hash, route: "candidate", message: msg({ chatJid: jid, senderJid: jid, text: "Mariana y los chicos vuelven el 3, yo el 10 como estaba" }) });
+    expect((await chat.processBatch()).status).toBe("classified");
+    const sent = calls[0]!.lines.map((l) => l.text).join("\n");
+    expect(sent).toContain('[documento "Voucher GOMEZ.pdf"]');
+    expect(sent).toContain("QXJKLM");
+    expect(sent).toContain("AR 1405");
+    // El número de boleto no llega al modelo.
+    expect(_render(calls[0]!)).not.toContain("0442345678901");
+  });
+});

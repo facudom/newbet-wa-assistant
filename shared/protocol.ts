@@ -48,6 +48,10 @@ export interface InboundMessage {
   forwarded?: boolean;
   /** En audios: el texto es la transcripción (Whisper), no algo escrito. */
   transcribed?: boolean;
+  /** En documentos: nombre del archivo. */
+  fileName?: string;
+  /** En PDF: texto leído en el gateway (recortado). */
+  docText?: string;
   /** "notify" = en vivo; "append" = recuperado al reconectar / sincronización. */
   source: "notify" | "append";
 }
@@ -70,6 +74,8 @@ export type WorkerFrame =
   | { t: "ping"; ts: number };
 
 const MAX_TEXT = 20_000;
+/** Texto de un PDF que viaja en el mensaje (el resto se descarta en el gateway). */
+export const MAX_DOC_TEXT = 4000;
 
 function isObj(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
@@ -101,6 +107,8 @@ export function isInboundMessage(m: unknown): m is InboundMessage {
     optStr(m.quotedText, 2_000) &&
     (m.forwarded === undefined || typeof m.forwarded === "boolean") &&
     (m.transcribed === undefined || typeof m.transcribed === "boolean") &&
+    optStr(m.fileName, 256) &&
+    optStr(m.docText, MAX_DOC_TEXT) &&
     (m.source === "notify" || m.source === "append")
   );
 }

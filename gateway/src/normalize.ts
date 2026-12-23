@@ -81,6 +81,7 @@ export function normalizeMessage(msg: WAMessage, source: "notify" | "append", ct
 
   let text: string | undefined;
   let quotedId: string | undefined;
+  let fileName: string | undefined;
   let quotedText: string | undefined;
 
   const c = content as Record<string, any>;
@@ -95,9 +96,11 @@ export function normalizeMessage(msg: WAMessage, source: "notify" | "append", ct
     case "videoMessage":
     case "documentMessage":
       text = c[type]?.caption;
+      fileName = clip(c.documentMessage?.fileName, 256);
       break;
     case "documentWithCaptionMessage":
       text = c.documentWithCaptionMessage?.message?.documentMessage?.caption;
+      fileName = clip(c.documentWithCaptionMessage?.message?.documentMessage?.fileName, 256);
       break;
     case "reactionMessage":
       text = c.reactionMessage?.text;
@@ -130,6 +133,7 @@ export function normalizeMessage(msg: WAMessage, source: "notify" | "append", ct
     ...(quotedId ? { quotedId } : {}),
     ...(quotedText ? { quotedText } : {}),
     ...(contextInfo?.isForwarded ? { forwarded: true } : {}),
+    ...(fileName ? { fileName } : {}),
     source,
   };
 }

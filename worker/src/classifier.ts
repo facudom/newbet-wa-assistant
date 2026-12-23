@@ -107,6 +107,9 @@ Criterios:
 - Usá el contexto previo (marcado como anterior) para entender la tanda nueva, pero clasificá la tanda nueva.
 - Si hay un pedido abierto y lo nuevo lo continúa, relates_to_open_request = true y usá la categoría que corresponda
   (seguimiento_cotizacion, confirmacion_pasajeros, modificacion_reserva...).
+- Los vouchers, e-tickets e itinerarios que haya en el chat ([documento ...] con [contenido del documento], o texto pegado)
+  traen el localizador, la aerolínea, la ruta y las fechas de una reserva existente: usalos para entender el pedido
+  (por ejemplo un cambio de regreso), ponelos en el resumen (localizador y vuelos) y no los pidas en missing_info.
 - Las fechas relativas ("el 15 de marzo", "en julio") se resuelven con la fecha de hoy indicada; siempre a futuro.
 - Ciudades argentinas y destinos comunes a IATA de ciudad: Buenos Aires = BUE, Córdoba = COR, Mendoza = MDZ,
   Bariloche = BRC, Miami = MIA, Madrid = MAD, Nueva York = NYC, Río de Janeiro = RIO, Punta Cana = PUJ, Cancún = CUN.
