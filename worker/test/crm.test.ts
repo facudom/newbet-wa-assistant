@@ -33,4 +33,16 @@ describe("CRM", () => {
     const saved = await env.DB.prepare("SELECT crm_ref, crm_status FROM requests WHERE id = ?").bind(row!.id).first();
     expect(saved).toEqual({ crm_ref: "NEG-7", crm_status: "registrado" });
   });
+
+  it("cliente nuevo sin apellido: el aviso dice qué falta y cómo cargarlo", async () => {
+    const row = await env.DB.prepare(
+      "INSERT INTO requests (chat_hash, category, client_name, summary, data) VALUES ('pedido-directo', 'pedido_nuevo', 'Pedido directo', 'x', '{}') RETURNING id",
+    ).first<{ id: number }>();
+    const msg = await registerRequestInCrm(env, row!.id, { nombre: "Mari" }, async () => ({
+      text: '{"estado":"error","error":{"codigo":"FALTAN_DATOS_CLIENTE","mensaje":"El cliente no está en el CRM"}}',
+      isError: true,
+    }));
+    expect(msg).toMatch(/^No se pudo registrar NB-\d{4} en el CRM: el cliente es nuevo y el CRM pide nombre y apellido/);
+    expect(msg).toContain("a nombre de Nombre Apellido");
+  });
 });

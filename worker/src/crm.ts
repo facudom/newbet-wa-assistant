@@ -82,6 +82,10 @@ export async function registerRequestInCrm(env: Env, requestId: number, override
   const { referencia, estado } = parseCrmResult(r.text);
   if (r.isError || !referencia) {
     await env.DB.prepare("UPDATE requests SET crm_status = 'error' WHERE id = ?").bind(requestId).run();
+    if (/FALTAN_DATOS_CLIENTE/.test(r.text)) {
+      const tiene = name.nombre ? ` (WhatsApp solo trae "${[name.nombre, name.apellido].filter(Boolean).join(" ")}")` : "";
+      return `No se pudo registrar ${code} en el CRM: el cliente es nuevo y el CRM pide nombre y apellido${tiene}. Escribime en el grupo "registrá ${code} en el CRM a nombre de Nombre Apellido".`;
+    }
     return `No se pudo registrar ${code} en el CRM: ${r.text.slice(0, 300)}`;
   }
   await env.DB.prepare("UPDATE requests SET crm_ref = ?, crm_status = ? WHERE id = ?").bind(referencia, estado ?? "registrado", requestId).run();
