@@ -257,10 +257,21 @@ export class ChatSession extends DurableObject<Env> {
       const attempts = Number(this.get("attempts") ?? 0) + 1;
       this.set("attempts", String(attempts));
       const final = attempts >= MAX_ATTEMPTS;
-      await audit(this.env.DB, "system", "classifier_error", { attempts, final, error: String(err).slice(0, 200) });
+      const error = String(err).slice(0, 200);
+      console.log(JSON.stringify({ evt: "classifier_error", attempts, final, error }));
+      await audit(this.env.DB, "system", "classifier_error", { attempts, final, error });
       if (final) {
         markDone();
-        await bridge.sendToPrivateGroup({ text: `⚠️ No pude clasificar mensajes nuevos de un chat después de ${attempts} intentos. Revisá WhatsApp.` });
+        // Un solo aviso cada 6 horas para todos los chats: si falla Claude, fallan todos a la vez.
+        const recent = await this.env.DB.prepare(
+          "SELECT 1 FROM audit_log WHERE action = 'classifier_failed_notice' AND at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-6 hours') LIMIT 1",
+        ).first();
+        if (!recent) {
+          await audit(this.env.DB, "system", "classifier_failed_notice");
+          await bridge.sendToPrivateGroup({
+            text: `⚠️ No puedo clasificar mensajes nuevos: falla la llamada a Claude (${error.slice(0, 120)}). No repito este aviso por 6 horas.`,
+          });
+        }
         return { status: "failed" };
       }
       await this.ctx.storage.setAlarm(Date.now() + RETRY_DELAY_MS);
