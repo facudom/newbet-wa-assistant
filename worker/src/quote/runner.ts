@@ -67,6 +67,7 @@ export class QuoteRunner extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS asks (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, quoted TEXT, enqueued_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS owner_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS ask_usage (day TEXT PRIMARY KEY, n INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS owner_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, json TEXT NOT NULL);
       `);
     });
@@ -126,6 +127,20 @@ export class QuoteRunner extends DurableObject<Env> {
           text: `⚠️ Se interrumpió la cotización de *${requestCode(s.request_id)}*. Si llegó a reservar, revisá Sabre; pedila de nuevo si hace falta.`,
         });
       }
+    }
+    // Imágenes y borrador de una cotización recién terminada: van en su propia invocación, porque Cloudflare
+    // limita las subrequests por invocación y la cotización ya gastó las suyas (Claude, Sabre).
+    const delivery = this.sql.exec<{ id: number; request_id: number; payload: string }>("SELECT id, request_id, payload FROM deliveries ORDER BY id LIMIT 1").toArray()[0];
+    if (delivery) {
+      this.sql.exec("DELETE FROM deliveries WHERE id = ?", delivery.id);
+      try {
+        const p = JSON.parse(delivery.payload) as { options: QuoteOption[]; clientDraft: string };
+        await this.deliverImages(delivery.request_id, p.options, p.clientDraft);
+      } catch (err) {
+        await bridgeStub(this.env).sendToPrivateGroup({ text: `⚠️ No pude mandar las imágenes de *${requestCode(delivery.request_id)}*: ${String(err).slice(0, 200)}` });
+      }
+      await this.ctx.storage.setAlarm(Date.now() + 200);
+      return "done";
     }
     const ask = this.sql.exec<{ id: number; text: string; quoted: string | null }>("SELECT id, text, quoted FROM asks ORDER BY id LIMIT 1").toArray()[0];
     if (ask) {
@@ -275,7 +290,24 @@ export class QuoteRunner extends DurableObject<Env> {
     if (r.missingForQuote.length) lines.push("", `❓ Falta: ${r.missingForQuote.join(", ")}`);
     if (r.stoppedEarly) lines.push("", `⚠️ ${r.stoppedEarly}`);
     await link(await bridge.sendToPrivateGroup({ text: lines.join("\n") }));
+    if (!r.options.length && !r.clientDraft.trim()) return;
+    this.sql.exec(
+      "INSERT INTO deliveries (request_id, payload, created_at) VALUES (?, ?, ?)",
+      requestId,
+      JSON.stringify({ options: r.options, clientDraft: r.clientDraft }),
+      Date.now(),
+    );
+    await this.ctx.storage.setAlarm(Date.now() + 200);
+  }
 
+  /** Segunda parte de la entrega (otra invocación): una imagen por alternativa y el borrador. */
+  private async deliverImages(requestId: number, options: QuoteOption[], clientDraft: string): Promise<void> {
+    const code = requestCode(requestId);
+    const bridge = bridgeStub(this.env);
+    const link = async (cmd: { ok: boolean; cmdId?: string }) => {
+      if (cmd.ok && cmd.cmdId) await this.env.DB.prepare("INSERT OR IGNORE INTO request_notifications (cmd_id, request_id) VALUES (?, ?)").bind(cmd.cmdId, requestId).run();
+    };
+    const r = { options, clientDraft };
     const images = await this.renderImages(r.options);
     for (const [i, o] of r.options.entries()) {
       // Sin precio: la imagen y su texto se reenvían tal cual al cliente.
