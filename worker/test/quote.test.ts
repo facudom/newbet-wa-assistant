@@ -132,7 +132,7 @@ describe("agente de cotización", () => {
   it("si Claude falla igual vacía el área de trabajo", async () => {
     const failing = new Anthropic({ apiKey: "x", maxRetries: 0, fetch: (async () => new Response("{}", { status: 500 })) as typeof fetch });
     const sabre = fakeSabre();
-    await expect(runQuote({ client: failing, sabre }, INPUT)).rejects.toThrow();
+    await expect(runQuote({ client: failing, sabre, deadline: Date.now() + 1_000 }, INPUT)).rejects.toThrow();
     // Arranca y termina con el área vacía.
     expect(sabre.calls.map((c) => c.name)).toEqual(["sabre_ignorar", "sabre_ignorar"]);
   });

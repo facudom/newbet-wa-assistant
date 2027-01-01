@@ -10,6 +10,7 @@
 // - Límite de pasos y de texto por pantalla para acotar tokens.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { createWithRetry } from "./claude-call";
 import type { McpCallResult, McpTool } from "../sabre/mcp-client";
 import { asPromptData } from "../util";
 import { WHATSAPP_STYLE } from "./style";
@@ -316,7 +317,9 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
         result.stoppedEarly = `se acabó el tiempo de la cotización${result.options.length ? "" : " sin alternativas registradas"}: pedila de nuevo con una instrucción más acotada (aerolínea, ruta o fecha)`;
         break;
       }
-      const response = await deps.client.beta.messages.create({
+      let response: Anthropic.Beta.BetaMessage;
+      try {
+        response = await createWithRetry(deps.client, {
         model: deps.model ?? QUOTE_MODEL,
         max_tokens: 16_000,
         betas: ["server-side-fallback-2026-07-01"],
@@ -327,7 +330,13 @@ export async function runQuote(deps: AgentDeps, q: QuoteInput): Promise<QuoteRes
         cache_control: { type: "ephemeral" },
         output_config: { effort: "medium" },
         messages,
-      });
+      }, deps.deadline);
+      } catch (err) {
+        // Sin conexión con Claude después de reintentar: si ya hay alternativas, se entregan; si no, se avisa el error.
+        if (!result.options.length) throw err;
+        result.stoppedEarly = `se cortó la conexión con Claude (${String(err).slice(0, 120)}); van las alternativas que alcanzó a armar`;
+        break;
+      }
       const u = response.usage;
       result.inputTokens += u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       result.outputTokens += u.output_tokens;

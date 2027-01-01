@@ -12,6 +12,7 @@
 //   El runner la limpia si pasó mucho tiempo desde el último mensaje.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { createWithRetry } from "./claude-call";
 import { parseSegments, type SabreTools, type VoucherSegment } from "./agent";
 import type { McpTool } from "../sabre/mcp-client";
 import { asPromptData } from "../util";
@@ -271,7 +272,7 @@ export async function runAssistant(
       }
       let response: Anthropic.Beta.BetaMessage;
       try {
-        response = await deps.client.beta.messages.create({
+        response = await createWithRetry(deps.client, {
         model: deps.model ?? ASSISTANT_MODEL,
         max_tokens: 16_000,
         betas: ["server-side-fallback-2026-07-01"],
@@ -281,7 +282,7 @@ export async function runAssistant(
         cache_control: { type: "ephemeral" },
         output_config: { effort: "high" },
         messages,
-      });
+      }, deps.deadline);
       } catch (err) {
         // Se cortó la conexión con Claude a mitad de camino: no se pierde lo que ya se hizo en Sabre.
         const done = result.bookings.length ? `\nLo que sí quedó grabado en Sabre: ${result.bookings.join(", ")}.` : "";

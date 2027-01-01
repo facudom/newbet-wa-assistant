@@ -144,7 +144,7 @@ describe("asistente del grupo", () => {
       }) as typeof fetch,
     });
     const sabre = fakeSabre();
-    const r = await runAssistant({ client: flaky, sabre, actions }, INPUT);
+    const r = await runAssistant({ client: flaky, sabre, actions, deadline: Date.now() + 20_000 }, INPUT);
     expect(r.interrupted).toBe(true);
     expect(r.reply).toContain("XYZABC");
     // El área queda como estaba para poder seguir; la memoria guarda el intercambio terminado en respuesta.
